@@ -90,6 +90,13 @@ The dashboard shows, for each channel, how many messages were sent, delivered, o
 
 For unsubscribe links and the WhatsApp webhook to work, the tool must be reachable on the internet. Deploy it to a small VPS or Render/Railway with a persistent disk (the database is the `outreach.db` file), then set `PUBLIC_URL` to that address. Set `DASHBOARD_PASSWORD`.
 
+### Deploying on Railway
+1. On railway.com, choose **New Project → Deploy from GitHub repo** and pick this repo. Railway detects Node and runs `npm start`.
+2. Right-click the service, choose **Attach Volume** and set the mount path to `/data`. Without a volume, the database is wiped on every redeploy.
+3. Under **Variables**, add everything from `.env.example`, plus `DB_PATH=/data/outreach.db`.
+4. Under **Settings → Networking**, click **Generate Domain**, or add your own domain, e.g. `go.wastecore.com.ng`. Put that address in `PUBLIC_URL`.
+5. Point the Termii delivery webhook at `https://<that domain>/webhooks/termii?secret=...`.
+
 ## Files
 ```
 cli.js              command-line commands
