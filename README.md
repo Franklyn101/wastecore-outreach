@@ -1,0 +1,104 @@
+# WasteCore Outreach
+
+Finds businesses in Yenagoa (hotels, restaurants, event centres, government offices, schools, shops, churches, estates and more), finds their email addresses, and contacts them about the **WasteCore Monthly Business Plan** by email, WhatsApp and SMS. It has a dashboard for tracking replies.
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env      # then fill it in (see below)
+npm start                 # dashboard on http://localhost:3000
+```
+
+Requires Node.js 18 or newer.
+
+## How to use it
+
+1. **Find businesses.** Click **Search Google Places** in the dashboard, or run `node cli.js discover`. To search some categories only, use `node cli.js discover --only hotel,restaurant`. The search terms are in `src/categories.js`, and you can add more there.
+2. **Find emails.** Click **Find emails on websites**, or run `node cli.js enrich`. Most Yenagoa businesses have no website, so expect emails for roughly 10–25% of them. Phone numbers come from Google.
+3. **Add your own contacts** (optional). Run `node cli.js import mylist.csv`. The CSV needs the columns `name,category,phone,email,website,address`. Use this for contacts you collect walking around town, which often beats Google for small businesses.
+4. **Preview.** Leave "Send for real" unticked and click **Run**. The tool shows exactly what each business would receive.
+5. **Send.** Tick **Send for real**. The tool sends slowly, with random gaps between messages, and stops at the daily limit set in `.env`. You can run it once a day.
+6. **Follow up.** About 4 days later, run the email **Follow-up**. It goes only to businesses that haven't replied.
+7. **Track replies.** When someone replies, change their status in the table (replied → interested → customer) and add notes.
+
+CLI equivalent: `node cli.js send --channel email --limit 20 --live`. If you leave out `--live`, it does a preview only.
+
+## Channels
+
+The tool starts with **email and SMS** only (`CHANNELS=email,sms` in `.env`). WhatsApp stays in the code. When your Meta business verification and template are approved, change the setting to `CHANNELS=email,sms,whatsapp`.
+
+## Accounts you need
+
+### Google Places API (finding businesses)
+1. Go to console.cloud.google.com, create a project and turn on billing. Google gives a free monthly credit, and one full Yenagoa sweep uses only a small part of it.
+2. Under **APIs & Services → Library**, enable **Places API (New)**.
+3. Under **Credentials**, create an API key and put it in `GOOGLE_PLACES_API_KEY`.
+
+### Email: use Brevo (free for 300 emails/day) or Resend
+- **Send from a subdomain**, e.g. `hello@mail.wastecore.com.ng`, not your main address. Cold email gets spam reports. A subdomain keeps those reports from hurting the email you use with customers.
+- In Brevo, add and verify the domain, and add the SPF, DKIM and DMARC records it gives you to your DNS. If you skip this, most emails go to spam.
+- Start with `DAILY_LIMIT_EMAIL=20–40` and raise it slowly over a few weeks.
+
+### WhatsApp (later): use the official Cloud API only
+Tools that automate WhatsApp Web, or that blast messages from your phone, get the number banned, often within a day. That would cost you the number your customers already use for pickups. **Use a separate number** on the official API:
+
+1. Go to business.facebook.com and create a WhatsApp Business Account. Add a new phone number, not your main WasteCore line.
+2. Create a **Marketing** message template named `wastecore_business_intro`, for example:
+
+   > Hello {{1}}, this is WasteCore, a waste collection service in Yenagoa. We offer a Monthly Business Plan with scheduled pickups and waste bags supplied. Would you like a free site visit to find the right plan? Call or WhatsApp {{2}}. Reply STOP to opt out.
+
+3. After Meta approves it, copy the Phone Number ID and a permanent access token into `.env`.
+4. Under the webhook settings, use `https://YOUR-DOMAIN/webhooks/whatsapp` with your `WA_VERIFY_TOKEN`, and subscribe to `messages`. When a business replies, it is marked **replied**. When it replies STOP, it is opted out automatically.
+
+Meta charges per marketing conversation and caps new numbers at a small daily limit. If many people block you, your quality rating drops. Send to fewer, better-targeted businesses, and keep `DAILY_LIMIT_WHATSAPP` low at first.
+
+### SMS: Termii
+1. Create an account at termii.com, fund the wallet and **register a sender ID** (e.g. `WasteCore`). Approval takes a few days.
+2. Put the API key and sender ID in `.env`.
+3. Numbers on the NCC Do-Not-Disturb list won't receive promotional SMS on the `generic` channel. That is expected, and it's the law.
+
+## Tracking opens, reads and clicks
+
+The dashboard shows, for each channel, how many messages were sent, delivered, opened or read, and clicked. Each business row shows what happened to every message sent to it. To list only businesses who engaged, set the contact filter to **Opened / read** or **Clicked link**. Those businesses are the warmest leads, so call them first.
+
+| Channel | Delivered | Opened | Clicked |
+|---|---|---|---|
+| Email | — | ✅ hidden 1×1 image | ✅ "See our business plans" button |
+| WhatsApp | ✅ Meta receipts | ✅ "read" (blue ticks) | — |
+| SMS | ✅ Termii delivery report | ❌ SMS can't report opens | ✅ short tracked link |
+
+**What you need to set up:**
+- The tool must be online at a public address, set as `PUBLIC_URL` (see "Running it online"). Opens and clicks hit that address, so on `localhost` nothing gets recorded.
+- **WhatsApp:** in the Meta webhook settings, subscribe to `messages`. Delivered and read receipts arrive on the same webhook as replies.
+- **SMS:** in the Termii dashboard, set the delivery report webhook to `https://YOUR-DOMAIN/webhooks/termii?secret=YOUR_SECRET`, using the same secret as `TERMII_WEBHOOK_SECRET`.
+- Set `CLICK_DESTINATION` to your plans or pricing page. Tracked links lead there.
+
+**How accurate are the numbers?**
+- **Email opens are an estimate.** Some people block images, so their opens never show. Apple Mail and some company scanners load images automatically, which can record an "open" nobody saw. The tool ignores opens in the first 20 seconds after sending (`IGNORE_OPENS_WITHIN_SECONDS`) to filter scanners. **Clicks are the reliable signal**, and a click also marks the email as opened.
+- **WhatsApp "read"** only appears if the business has read receipts switched on.
+- **The SMS link adds length.** With a long `PUBLIC_URL`, an SMS can run past 160 characters and be charged as 2 SMS. A short domain like `go.wastecore.com.ng` avoids this. To leave the link out, set `SMS_INCLUDE_LINK=off`, but then you won't see SMS clicks.
+- Set `TRACKING=off` to turn off the pixel and tracked links completely.
+
+## Staying within the rules
+
+- **Nigeria Data Protection Act 2023.** Contact only business numbers and emails, say clearly who you are, and honour opt-outs straight away. Every email includes an unsubscribe link. WhatsApp and SMS replies of STOP are handled, and you can opt anyone out from the dashboard or with `node cli.js optout --phone ...`.
+- **Government offices.** Cold messages rarely win government contracts. Use the tool to find them, then send a formal letter or make a visit to the Admin or Works department. Procurement there goes through official processes.
+- **Opted-out businesses are never contacted again**, on any channel.
+
+## Running it online
+
+For unsubscribe links and the WhatsApp webhook to work, the tool must be reachable on the internet. Deploy it to a small VPS or Render/Railway with a persistent disk (the database is the `outreach.db` file), then set `PUBLIC_URL` to that address. Set `DASHBOARD_PASSWORD`.
+
+## Files
+```
+cli.js              command-line commands
+server.js           dashboard, unsubscribe page, WhatsApp webhook
+public/index.html   dashboard UI
+src/places.js       Google Places search (Yenagoa only)
+src/enrich.js       email finder for websites
+src/templates.js    message wording for each category  ← edit your copy here
+src/campaign.js     sending queue, daily limits, follow-ups
+src/senders.js      Email (SMTP), WhatsApp Cloud API, Termii SMS
+src/categories.js   business types and search terms
+```

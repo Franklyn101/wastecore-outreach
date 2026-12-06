@@ -1,0 +1,50 @@
+const fs = require('fs');
+const { db, upsertBusiness } = require('./db');
+const { normalizeNG, isMobileNG } = require('./phone');
+
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+
+// Columns (header row, any order): name, category, phone, email, website, address
+function importCsv(file) {
+  const [header, ...rows] = parseCsv(fs.readFileSync(file, 'utf8'));
+  const idx = Object.fromEntries(header.map((h, i) => [h.trim().toLowerCase(), i]));
+  if (idx.name === undefined) throw new Error('CSV needs at least a "name" column');
+  let inserted = 0;
+  for (const r of rows) {
+    const get = k => (idx[k] !== undefined ? r[idx[k]]?.trim() : '') || null;
+    const phone = normalizeNG(get('phone'));
+    const res = upsertBusiness({
+      name: get('name'), category: get('category') || 'small_business', phone,
+      whatsapp: isMobileNG(phone) ? phone : null, email: get('email')?.toLowerCase(),
+      website: get('website'), address: get('address'),
+    });
+    if (res.inserted) inserted++;
+  }
+  return { rows: rows.length, inserted };
+}
+
+function exportCsv() {
+  const cols = ['id', 'name', 'category', 'phone', 'whatsapp', 'email', 'website', 'address', 'rating', 'status', 'opted_out', 'notes'];
+  const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const rows = db.prepare(`SELECT ${cols.join(',')} FROM businesses ORDER BY category, name`).all();
+  return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
+}
+
+module.exports = { importCsv, exportCsv, parseCsv };

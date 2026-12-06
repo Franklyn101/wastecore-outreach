@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WasteCore Outreach</title>
+<style>
+  :root { --g:#1f7a3f; --g2:#e8f4ec; --bd:#e3e6e8; --mut:#6b7378; --red:#b42318; }
+  * { box-sizing:border-box }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:#f6f7f8; color:#1b1f22 }
+  header { background:var(--g); color:#fff; padding:14px 24px; display:flex; align-items:center; gap:12px }
+  header h1 { font-size:18px; margin:0 } header span { opacity:.8 }
+  main { padding:20px 24px; max-width:1400px; margin:auto }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:18px }
+  .card { background:#fff; border:1px solid var(--bd); border-radius:10px; padding:12px 14px }
+  .card b { display:block; font-size:24px } .card small { color:var(--mut) }
+  .panels { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:18px }
+  @media (max-width:900px){ .panels{grid-template-columns:1fr} }
+  .panel { background:#fff; border:1px solid var(--bd); border-radius:10px; padding:14px }
+  .panel h3 { margin:0 0 10px; font-size:15px }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px }
+  select,input,button,textarea { font:inherit; padding:6px 9px; border:1px solid var(--bd); border-radius:7px; background:#fff }
+  button { background:var(--g); color:#fff; border-color:var(--g); cursor:pointer }
+  button.sec { background:#fff; color:var(--g) } button:disabled { opacity:.5; cursor:default }
+  .live { color:var(--red); font-weight:600 }
+  pre#log { background:#111; color:#cfe8d6; height:260px; overflow:auto; padding:10px; border-radius:8px; font-size:12px; white-space:pre-wrap; margin:0 }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--bd); border-radius:10px; overflow:hidden }
+  th,td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--bd); vertical-align:top; font-size:13px }
+  th { background:#fafbfb; position:sticky; top:0 }
+  td small { color:var(--mut) } .tag { background:var(--g2); color:var(--g); padding:1px 7px; border-radius:20px; font-size:12px }
+  .opt { color:var(--red); font-size:12px } .wrap { max-height:65vh; overflow:auto; border-radius:10px }
+  .ev { font-size:12px; white-space:nowrap } .ev i { font-style:normal; padding:0 5px; border-radius:10px; margin-left:3px }
+  .ev .d { background:#eef2f6; color:#41505c } .ev .o { background:#fff4d6; color:#8a5a00 } .ev .c { background:#dff3e6; color:var(--g) } .ev .f { background:#fde8e6; color:var(--red) }
+  .eng { background:#fff; border:1px solid var(--bd); border-radius:10px; margin-bottom:18px; width:100%; border-collapse:collapse }
+  .chips label { background:#f1f3f4; padding:3px 8px; border-radius:20px; font-size:12px; cursor:pointer }
+</style>
+</head>
+<body>
+<header><h1>WasteCore Outreach</h1><span>Yenagoa business prospecting</span></header>
+<main>
+  <div class="cards" id="cards"></div>
+
+  <table class="eng" id="eng"></table>
+
+  <div class="panels">
+    <div class="panel">
+      <h3>1 · Find businesses</h3>
+      <div class="row chips" id="cats"></div>
+      <div class="row">
+        <button onclick="job('discover',{only:selCats()})">Search Google Places</button>
+        <button class="sec" onclick="job('enrich',{})">Find emails on websites</button>
+        <a href="/api/export.csv"><button class="sec">Export CSV</button></a>
+      </div>
+      <h3 style="margin-top:16px">2 · Send</h3>
+      <div class="row">
+        <select id="channel"></select>
+        <select id="step"><option value="1">First message</option><option value="2">Follow-up (email)</option></select>
+        <input id="limit" type="number" placeholder="Limit" style="width:90px">
+        <label><input type="checkbox" id="live"> <span class="live">Send for real</span></label>
+        <button onclick="send()">Run</button>
+      </div>
+      <small style="color:var(--mut)">Unticked = preview only. Selected categories above also filter sending. Daily limits apply.</small>
+    </div>
+    <div class="panel"><h3>Activity</h3><pre id="log">Idle.</pre></div>
+  </div>
+
+  <div class="row">
+    <input id="q" placeholder="Search name, address, email" oninput="debounced()">
+    <select id="fcat" onchange="load()"><option value="">All categories</option></select>
+    <select id="fstatus" onchange="load()">
+      <option value="">Any status</option><option>new</option><option>contacted</option><option>replied</option>
+      <option>interested</option><option>customer</option><option>not_interested</option><option value="opted_out">opted out</option>
+    </select>
+    <select id="fhas" onchange="load()"><option value="">Any contact</option><option value="email">Has email</option><option value="whatsapp">Has WhatsApp</option><option value="opened">Opened / read</option><option value="clicked">Clicked link</option></select>
+    <span id="count" style="color:var(--mut)"></span>
+  </div>
+  <div class="wrap"><table>
+    <thead><tr><th>Business</th><th>Category</th><th>Contact</th><th>Messages &amp; tracking</th><th>Status</th><th>Notes</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const STATUSES = ['new','contacted','replied','interested','customer','not_interested'];
+let timer;
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.status);
+  return d;
+}
+
+async function loadStats() {
+  const s = await api('/api/stats');
+  renderEngagement((s.engagement || []).filter(r => CHANNELS.includes(r.channel)));
+  const sent = ch => s.sent.filter(x => x.channel === ch).reduce((a, x) => a + x.n, 0);
+  const st = k => (s.by_status.find(x => x.status === k) || {}).n || 0;
+  $('cards').innerHTML = [
+    ['Businesses', s.businesses], ['With email', s.with_email], ['With phone', s.with_phone],
+    ['Emails sent', sent('email'), `${s.sent_today.email} today`],
+    ...(CHANNELS.includes('whatsapp') ? [['WhatsApp sent', sent('whatsapp'), `${s.sent_today.whatsapp} today`]] : []),
+    ['SMS sent', sent('sms'), `${s.sent_today.sms} today`], ['Replied / interested', st('replied') + st('interested')],
+    ['Customers', st('customer')], ['Opted out', s.opted_out],
+  ].map(([l, v, sub]) => `<div class="card"><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`).join('');
+}
+
+const ICON = { email: '✉️', whatsapp: '💬', sms: '📱' };
+const when = d => d ? new Date(d.replace(' ', 'T') + 'Z').toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+function msgBadge(m) {
+  const tags = [];
+  if (m.status === 'failed') tags.push(`<i class="f" title="${esc(m.delivery_status || '')}">failed</i>`);
+  else {
+    if (m.delivered_at) tags.push(`<i class="d" title="${when(m.delivered_at)}">delivered</i>`);
+    if (m.opened_at) tags.push(`<i class="o" title="first ${when(m.opened_at)}">${m.channel === 'whatsapp' ? 'read' : 'opened'}${m.open_count > 1 ? ' ×' + m.open_count : ''}</i>`);
+    if (m.clicked_at) tags.push(`<i class="c" title="first ${when(m.clicked_at)}">clicked${m.click_count > 1 ? ' ×' + m.click_count : ''}</i>`);
+  }
+  return `<span class="ev" title="sent ${when(m.sent_at)}">${ICON[m.channel]} ${m.step === 2 ? 'follow-up' : 'sent'}${tags.join('')}</span>`;
+}
+function renderEngagement(rows) {
+  const pct = (a, b) => b ? Math.round(a * 100 / b) + '%' : '—';
+  const label = { email: 'Email', whatsapp: 'WhatsApp', sms: 'SMS' };
+  $('eng').innerHTML = `<tr><th>Channel</th><th>Sent</th><th>Delivered</th><th>Opened / read</th><th>Clicked</th></tr>` +
+    (rows.length ? rows.map(r => `<tr><td>${ICON[r.channel]} ${label[r.channel]}</td><td>${r.sent}</td>
+      <td>${r.channel === 'email' ? '<small>n/a</small>' : `${r.delivered} <small>(${pct(r.delivered, r.sent)})</small>`}</td>
+      <td>${r.channel === 'sms' ? '<small>not possible for SMS</small>' : `${r.opened} <small>(${pct(r.opened, r.sent)})</small>`}</td>
+      <td>${r.channel === 'whatsapp' ? '<small>n/a</small>' : `${r.clicked} <small>(${pct(r.clicked, r.sent)})</small>`}</td></tr>`).join('')
+      : '<tr><td colspan="5"><small>Nothing sent yet.</small></td></tr>');
+}
+
+async function loadCats() {
+  const cats = await api('/api/categories');
+  $('cats').innerHTML = cats.map(c => `<label><input type="checkbox" value="${c}"> ${c.replace('_',' ')}</label>`).join('');
+  $('fcat').innerHTML += cats.map(c => `<option value="${c}">${c.replace('_',' ')}</option>`).join('');
+}
+const selCats = () => [...document.querySelectorAll('#cats input:checked')].map(i => i.value);
+
+async function load() {
+  const p = new URLSearchParams({ q: $('q').value, category: $('fcat').value, status: $('fstatus').value, has: $('fhas').value });
+  const rows = await api('/api/businesses?' + p);
+  $('count').textContent = `${rows.length} shown`;
+  $('rows').innerHTML = rows.map(b => `<tr>
+    <td><b>${esc(b.name)}</b><br><small>${esc(b.address)}</small>${b.website ? `<br><small><a href="${esc(b.website)}" target="_blank">website</a></small>` : ''}</td>
+    <td><span class="tag">${esc(b.category)}</span></td>
+    <td>${b.email ? esc(b.email) + '<br>' : ''}${b.phone ? esc(b.phone) : ''}${b.whatsapp ? ' <small>(WA)</small>' : ''}</td>
+    <td>${(b.messages || []).map(msgBadge).join('<br>') || '<small>—</small>'}</td>
+    <td>${b.opted_out ? '<span class="opt">opted out</span>' :
+      `<select onchange="patch(${b.id},{status:this.value})">${STATUSES.map(s => `<option ${s===b.status?'selected':''}>${s}</option>`).join('')}</select>
+       <br><a href="#" class="opt" onclick="if(confirm('Opt out ${esc(b.name).replace(/'/g,'')}?'))patch(${b.id},{opted_out:1}).then(load);return false">opt out</a>`}</td>
+    <td><input value="${esc(b.notes)}" onchange="patch(${b.id},{notes:this.value})" style="width:160px"></td>
+  </tr>`).join('');
+}
+function debounced() { clearTimeout(timer); timer = setTimeout(load, 300); }
+const patch = (id, body) => api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify(body) }).then(loadStats);
+
+async function job(name, body) {
+  try { await api('/api/jobs/' + name, { method: 'POST', body: JSON.stringify(body) }); poll(); }
+  catch (e) { alert(e.message); }
+}
+function send() {
+  const live = $('live').checked;
+  if (live && !confirm(`Send real ${$('channel').value} messages now?`)) return;
+  job('send', { channel: $('channel').value, step: $('step').value, limit: $('limit').value || undefined, only: selCats(), live });
+}
+async function poll() {
+  const j = await api('/api/jobs');
+  $('log').textContent = j.log.join('\n') || 'Idle.';
+  $('log').scrollTop = 1e9;
+  if (j.running) setTimeout(poll, 1500); else { loadStats(); load(); }
+}
+
+let CHANNELS = ['email', 'sms'];
+async function loadChannels() {
+  CHANNELS = await api('/api/channels');
+  const names = { email: 'Email', sms: 'SMS', whatsapp: 'WhatsApp' };
+  $('channel').innerHTML = CHANNELS.map(c => `<option value="${c}">${names[c] || c}</option>`).join('');
+  if (!CHANNELS.includes('whatsapp')) $('fhas').querySelector('option[value="whatsapp"]')?.remove();
+}
+
+loadChannels().then(() => { loadCats(); loadStats(); load(); poll(); });
+setInterval(() => { if (document.visibilityState === 'visible') { loadStats(); load(); } }, 30000);
+</script>
+</body>
+</html>
