@@ -1,9 +1,35 @@
-const Database = require('better-sqlite3');
+// Node's built-in SQLite (Node 22.13+): no native module to compile, so it can't break on deploy.
+// Hide its one-time "experimental" notice.
+const emit = process.emitWarning;
+process.emitWarning = (w, ...a) => (String(w?.message ?? w).includes('SQLite') ? undefined : emit.call(process, w, ...a));
+const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 const crypto = require('crypto');
 
-const db = new Database(process.env.DB_PATH || path.join(__dirname, '..', 'outreach.db'));
-db.pragma('journal_mode = WAL');
+const fs = require('fs');
+const dbFile = process.env.DB_PATH || path.join(__dirname, '..', 'outreach.db');
+fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+const db = new DatabaseSync(dbFile);
+db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+
+// node:sqlite rejects named parameters the SQL doesn't use; drop unused keys so callers can pass whole objects.
+const rawPrepare = db.prepare.bind(db);
+db.prepare = sql => {
+  const stmt = rawPrepare(sql);
+  const used = new Set([...sql.matchAll(/[@:$](\w+)/g)].map(m => m[1]));
+  const fix = args => {
+    const a = args[0];
+    if (args.length === 1 && a && typeof a === 'object' && !Array.isArray(a)) {
+      return [Object.fromEntries(Object.entries(a).filter(([k]) => used.has(k)))];
+    }
+    return args;
+  };
+  return {
+    run: (...args) => stmt.run(...fix(args)),
+    get: (...args) => stmt.get(...fix(args)),
+    all: (...args) => stmt.all(...fix(args)),
+  };
+};
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS businesses (
@@ -71,7 +97,7 @@ function upsertBusiness(b) {
       (place_id, name, category, address, phone, whatsapp, website, email, rating, unsub_token)
       VALUES (@place_id, @name, @category, @address, @phone, @whatsapp, @website, @email, @rating, @unsub_token)`)
     .run({ ...nullify(b), unsub_token: token() });
-  return { id: r.lastInsertRowid, inserted: true };
+  return { id: Number(r.lastInsertRowid), inserted: true };
 }
 
 function nullify(b) {
