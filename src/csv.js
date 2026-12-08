@@ -23,7 +23,12 @@ function parseCsv(text) {
 
 // Columns (header row, any order): name, category, phone, email, website, address
 function importCsv(file) {
-  const [header, ...rows] = parseCsv(fs.readFileSync(file, 'utf8'));
+  return importCsvText(fs.readFileSync(file, 'utf8'));
+}
+
+function importCsvText(text) {
+  const [header, ...rows] = parseCsv(text.replace(/^\uFEFF/, ''));
+  if (!header) throw new Error('CSV is empty');
   const idx = Object.fromEntries(header.map((h, i) => [h.trim().toLowerCase(), i]));
   if (idx.name === undefined) throw new Error('CSV needs at least a "name" column');
   let inserted = 0;
@@ -47,4 +52,4 @@ function exportCsv() {
   return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
 }
 
-module.exports = { importCsv, exportCsv, parseCsv };
+module.exports = { importCsv, importCsvText, exportCsv, parseCsv };

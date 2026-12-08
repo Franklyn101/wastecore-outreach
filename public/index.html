@@ -47,9 +47,14 @@
       <h3>1 · Find businesses</h3>
       <div class="row chips" id="cats"></div>
       <div class="row">
-        <button onclick="job('discover',{only:selCats()})">Search Google Places</button>
+        <button onclick="job('osm',{only:selCats()})">Search OpenStreetMap</button>
+        <button id="gbtn" class="sec" onclick="job('discover',{only:selCats()})" title="Needs GOOGLE_PLACES_API_KEY">Search Google Places</button>
         <button class="sec" onclick="job('enrich',{})">Find emails on websites</button>
         <a href="/api/export.csv"><button class="sec">Export CSV</button></a>
+      </div>
+      <div class="row">
+        <input type="file" id="csvfile" accept=".csv,text/csv" style="display:none" onchange="importCsv(this)"><button class="sec" onclick="$('csvfile').click()">Import CSV</button>
+        <small style="color:var(--mut)">Columns: name, category, phone, email, website, address</small>
       </div>
       <h3 style="margin-top:16px">2 · Send</h3>
       <div class="row">
@@ -154,6 +159,19 @@ async function load() {
 function debounced() { clearTimeout(timer); timer = setTimeout(load, 300); }
 const patch = (id, body) => api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify(body) }).then(loadStats);
 
+async function importCsv(input) {
+  const f = input.files[0]; if (!f) return;
+  try {
+    const r = await api('/api/import', { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await f.text() });
+    alert(`Imported ${r.rows} rows, ${r.inserted} new businesses.`); loadStats(); load();
+  } catch (e) { alert('Import failed: ' + e.message); }
+  input.value = '';
+}
+async function loadSources() {
+  const s = await api('/api/sources');
+  if (!s.google) { $('gbtn').disabled = true; $('gbtn').title = 'Add GOOGLE_PLACES_API_KEY in Railway to enable'; }
+}
+
 async function job(name, body) {
   try { await api('/api/jobs/' + name, { method: 'POST', body: JSON.stringify(body) }); poll(); }
   catch (e) { alert(e.message); }
@@ -178,7 +196,7 @@ async function loadChannels() {
   if (!CHANNELS.includes('whatsapp')) $('fhas').querySelector('option[value="whatsapp"]')?.remove();
 }
 
-loadChannels().then(() => { loadCats(); loadStats(); load(); poll(); });
+loadChannels().then(() => { loadCats(); loadSources(); loadStats(); load(); poll(); });
 setInterval(() => { if (document.visibilityState === 'visible') { loadStats(); load(); } }, 30000);
 </script>
 </body>

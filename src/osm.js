@@ -1,0 +1,111 @@
+// Finds Yenagoa businesses from OpenStreetMap via the free Overpass API.
+// No API key, no account, no card. Coverage is thinner than Google, so combine
+// with your own CSV imports for best results.
+const { upsertBusiness } = require('./db');
+const { normalizeNG, isMobileNG } = require('./phone');
+
+// south, west, north, east — same box as the Google search
+const BBOX = '4.86,6.18,5.05,6.40';
+const SERVERS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
+
+// category -> OSM tag filters  (key, regex of values)
+const MAP = {
+  hotel: [['tourism', 'hotel|guest_house|motel|hostel|apartment|resort']],
+  restaurant: [['amenity', 'restaurant|fast_food|cafe|bar|pub|food_court|ice_cream|biergarten']],
+  event_centre: [['amenity', 'events_venue|conference_centre|community_centre|exhibition_centre'], ['leisure', 'event_venue']],
+  government: [['office', 'government|administrative'], ['amenity', 'townhall|courthouse'], ['government', '.+']],
+  school: [['amenity', 'school|university|college|kindergarten']],
+  health: [['amenity', 'hospital|clinic|pharmacy|doctors|dentist'], ['healthcare', '.+']],
+  office: [['office', 'company|ngo|insurance|estate_agent|lawyer|accountant|it|telecommunication|financial|energy|association'], ['amenity', 'bank|bureau_de_change']],
+  retail: [['shop', 'supermarket|mall|department_store|convenience|wholesale|general|electronics|clothes|furniture|hardware|mobile_phone'], ['amenity', 'marketplace']],
+  small_business: [['shop', 'hairdresser|beauty|bakery|car_repair|car|tailor|laundry|dry_cleaning|butcher|cosmetics|shoes|tyres|printing|copyshop'], ['amenity', 'fuel|car_wash']],
+  religious: [['amenity', 'place_of_worship']],
+  estate: [['building', 'apartments|residential'], ['landuse', 'residential']],
+};
+
+function buildQuery(categories) {
+  const parts = [];
+  for (const cat of categories) {
+    for (const [k, v] of MAP[cat] || []) parts.push(`nwr["name"]["${k}"~"^(${v})$"](${BBOX});`);
+  }
+  return `[out:json][timeout:120];(${parts.join('')});out center tags;`;
+}
+
+function categorize(tags) {
+  for (const [cat, rules] of Object.entries(MAP)) {
+    for (const [k, v] of rules) if (tags[k] && new RegExp(`^(${v})$`).test(tags[k])) return cat;
+  }
+  return 'small_business';
+}
+
+function address(t) {
+  const parts = [t['addr:housenumber'], t['addr:street'], t['addr:suburb'] || t['addr:neighbourhood'], t['addr:city'] || 'Yenagoa'];
+  return t['addr:full'] || parts.filter(Boolean).join(', ');
+}
+
+function firstPhone(t) {
+  const raw = t.phone || t['contact:phone'] || t['contact:mobile'] || t.mobile || t['contact:whatsapp'] || '';
+  // OSM can hold several numbers separated by ; or ,
+  for (const p of raw.split(/[;,/]/)) { const n = normalizeNG(p); if (n) return n; }
+  return null;
+}
+
+function toBusiness(el) {
+  const t = el.tags || {};
+  const phone = firstPhone(t);
+  const email = (t.email || t['contact:email'] || '').split(/[;,\s]/)[0].toLowerCase() || null;
+  return {
+    place_id: `osm:${el.type}/${el.id}`,
+    name: t.name,
+    category: categorize(t),
+    address: address(t),
+    phone,
+    whatsapp: isMobileNG(phone) ? phone : null,
+    website: t.website || t['contact:website'] || t.url || null,
+    email: email && email.includes('@') ? email : null,
+    rating: null,
+  };
+}
+
+async function fetchOverpass(query) {
+  let lastErr;
+  for (const url of SERVERS) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'WasteCoreOutreach/1.0 (wastecore.com.ng)' },
+        body: 'data=' + encodeURIComponent(query),
+        signal: AbortSignal.timeout(150000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (e) {
+      lastErr = e;
+      console.log(`  ${new URL(url).host} failed (${e.message}), trying next server…`);
+    }
+  }
+  throw new Error('All OpenStreetMap servers failed: ' + lastErr?.message);
+}
+
+async function discoverOSM({ only } = {}) {
+  const cats = only?.length ? only : Object.keys(MAP);
+  console.log(`  Searching OpenStreetMap for: ${cats.join(', ')}`);
+  const data = await fetchOverpass(buildQuery(cats));
+  let inserted = 0, withPhone = 0, withEmail = 0;
+  for (const el of data.elements || []) {
+    if (!el.tags?.name) continue;
+    const b = toBusiness(el);
+    if (only?.length && !only.includes(b.category)) continue;
+    const r = upsertBusiness(b);
+    if (r.inserted) inserted++;
+    if (b.phone) withPhone++;
+    if (b.email) withEmail++;
+  }
+  return { found: (data.elements || []).length, inserted, with_phone: withPhone, with_email: withEmail };
+}
+
+module.exports = { discoverOSM, toBusiness, buildQuery, categorize };

@@ -14,7 +14,8 @@ const flag = (name, def) => {
 const HELP = `
 WasteCore outreach
 
-  node cli.js discover [--only hotel,restaurant]   Find Yenagoa businesses via Google Places
+  node cli.js discover [--source osm|google] [--only hotel,restaurant]
+                                                   Find Yenagoa businesses (OpenStreetMap needs no key)
   node cli.js enrich [--limit 200]                 Visit websites to find email addresses
   node cli.js import contacts.csv                  Add your own list (name,category,phone,email,website,address)
   node cli.js export [file.csv]                    Export all leads to CSV
@@ -29,7 +30,11 @@ WasteCore outreach
   switch (cmd) {
     case 'discover': {
       const only = flag('only') ? String(flag('only')).split(',') : undefined;
-      console.log(await require('./src/places').discover({ only }));
+      // --source google|osm  (default: google if a key is set, otherwise OpenStreetMap)
+      const source = flag('source') || (process.env.GOOGLE_PLACES_API_KEY ? 'google' : 'osm');
+      console.log(source === 'google'
+        ? await require('./src/places').discover({ only })
+        : await require('./src/osm').discoverOSM({ only }));
       break;
     }
     case 'enrich':

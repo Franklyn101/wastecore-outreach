@@ -14,9 +14,12 @@ Requires Node.js 18 or newer.
 
 ## How to use it
 
-1. **Find businesses.** Click **Search Google Places** in the dashboard, or run `node cli.js discover`. To search some categories only, use `node cli.js discover --only hotel,restaurant`. The search terms are in `src/categories.js`, and you can add more there.
+1. **Find businesses.** Use one or both sources:
+   - **Search OpenStreetMap:** free, with no key, account or card. Fewer businesses than Google, and fewer of them have phone numbers.
+   - **Search Google Places:** more complete, but needs a Google Cloud key with billing turned on.
+   On the command line, run `node cli.js discover --source osm` or `--source google`. Add `--only hotel,restaurant` to search some categories only.
 2. **Find emails.** Click **Find emails on websites**, or run `node cli.js enrich`. Most Yenagoa businesses have no website, so expect emails for roughly 10–25% of them. Phone numbers come from Google.
-3. **Add your own contacts** (optional). Run `node cli.js import mylist.csv`. The CSV needs the columns `name,category,phone,email,website,address`. Use this for contacts you collect walking around town, which often beats Google for small businesses.
+3. **Add your own contacts.** Click **Import CSV** in the dashboard, or run `node cli.js import mylist.csv`. Start from `contacts-template.csv`, which has the columns `name,category,phone,email,website,address`. Phone numbers can be in any format (0803…, +234…). Contacts you collect by walking around town often beat any online source for small businesses.
 4. **Preview.** Leave "Send for real" unticked and click **Run**. The tool shows exactly what each business would receive.
 5. **Send.** Tick **Send for real**. The tool sends slowly, with random gaps between messages, and stops at the daily limit set in `.env`. You can run it once a day.
 6. **Follow up.** About 4 days later, run the email **Follow-up**. It goes only to businesses that haven't replied.

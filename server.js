@@ -104,6 +104,13 @@ app.patch('/api/businesses/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/import', express.text({ type: '*/*', limit: '5mb' }), (req, res) => {
+  try { res.json(require('./src/csv').importCsvText(String(req.body || ''))); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.get('/api/sources', (req, res) => res.json({ google: !!process.env.GOOGLE_PLACES_API_KEY, osm: true }));
+
 app.get('/api/export.csv', (req, res) => {
   res.type('text/csv').attachment('wastecore-leads.csv').send(require('./src/csv').exportCsv());
 });
@@ -127,6 +134,7 @@ app.post('/api/jobs/:name', (req, res) => {
   const b = req.body || {};
   const fns = {
     discover: () => require('./src/places').discover({ only: b.only?.length ? b.only : undefined }),
+    osm: () => require('./src/osm').discoverOSM({ only: b.only?.length ? b.only : undefined }),
     enrich: () => require('./src/enrich').enrichAll({ limit: Number(b.limit) || 500 }),
     send: log => require('./src/campaign').run({
       channel: b.channel, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,
