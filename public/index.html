@@ -33,6 +33,15 @@
   .ev .d { background:#eef2f6; color:#41505c } .ev .o { background:#fff4d6; color:#8a5a00 } .ev .c { background:#dff3e6; color:var(--g) } .ev .f { background:#fde8e6; color:var(--red) }
   .eng { background:#fff; border:1px solid var(--bd); border-radius:10px; margin-bottom:18px; width:100%; border-collapse:collapse }
   .ci { width:150px; padding:3px 6px; font-size:12px; margin:1px 0 } .find { font-size:12px; color:var(--g) } .saved { color:var(--g); font-size:12px }
+  .banner { background:#fde8e6; color:#7a1a12; border:1px solid #f5b8b0; border-radius:10px; padding:12px 14px; margin-bottom:16px }
+  .banner .t { display:block; font-weight:700; margin-bottom:4px }
+  .hist { background:#fff; border:1px solid var(--bd); border-radius:10px; margin-bottom:18px }
+  .hist summary { padding:12px 14px; cursor:pointer; font-weight:600 }
+  .hist table { border:0; border-radius:0 }
+  .hist .act button, .hist .act a { font-size:12px; padding:3px 8px }
+  .st-failed { color:var(--red) } .st-running { color:#8a5a00 }
+  .chip-active { background:#fff4d6; color:#8a5a00; border:1px solid #f0d58a; border-radius:20px; padding:3px 10px; font-size:13px }
+  .chip-active button { background:none; border:0; color:#8a5a00; padding:0 0 0 6px; font-weight:700 }
   .chips label { background:#f1f3f4; padding:3px 8px; border-radius:20px; font-size:12px; cursor:pointer }
 </style>
 </head>
@@ -41,6 +50,7 @@
 <main>
   <div class="cards" id="cards"></div>
 
+  <div id="banner"></div>
   <table class="eng" id="eng"></table>
 
   <div class="panels">
@@ -55,7 +65,7 @@
         <button onclick="job('osm',{only:selCats(),...findLoc()})">Search OpenStreetMap</button>
         <button id="gbtn" class="sec" onclick="job('discover',{only:selCats(),...findLoc()})" title="Needs GOOGLE_PLACES_API_KEY">Search Google Places</button>
         <button class="sec" onclick="job('enrich',{})">Find emails on websites</button>
-        <a href="/api/export.csv"><button class="sec">Export CSV</button></a>
+        <a id="exportLink" href="/api/export.csv"><button class="sec">Export CSV</button></a>
       </div>
       <div class="row">
         <input type="file" id="csvfile" accept=".csv,text/csv" style="display:none" onchange="importCsv(this)"><button class="sec" onclick="$('csvfile').click()">Import CSV</button>
@@ -75,7 +85,16 @@
     <div class="panel"><h3>Activity</h3><pre id="log">Idle.</pre></div>
   </div>
 
+  <details class="hist" id="histBox" open>
+    <summary>Search history <small style="color:var(--mut);font-weight:400">— every search and import is saved here; open one to see its businesses again</small></summary>
+    <div class="wrap" style="max-height:300px"><table>
+      <thead><tr><th>When</th><th>Source</th><th>Area</th><th>Types</th><th>Businesses</th><th>Phone / email</th><th></th></tr></thead>
+      <tbody id="hist"></tbody>
+    </table></div>
+  </details>
+
   <div class="row">
+    <span id="activeSearch"></span>
     <input id="q" placeholder="Search name, address, email" oninput="debounced()">
     <select id="farea" onchange="load()"></select>
     <select id="fcat" onchange="load()"><option value="">All categories</option></select>
@@ -150,7 +169,10 @@ const selCats = () => [...document.querySelectorAll('#cats input:checked')].map(
 
 async function load() {
   const [state = '', city = ''] = ($('farea').value || '').split('|');
-  const p = new URLSearchParams({ q: $('q').value, category: $('fcat').value, status: $('fstatus').value, has: $('fhas').value, state, city });
+  const p = new URLSearchParams({ q: $('q').value, category: $('fcat').value, status: $('fstatus').value, has: $('fhas').value, state, city, search: ACTIVE || '' });
+  saveFilters();
+  $('exportLink').href = '/api/export.csv?' + new URLSearchParams(ACTIVE ? { search: ACTIVE } : { state, city });
+  renderActive();
   const rows = await api('/api/businesses?' + p);
   $('count').textContent = `${rows.length} shown`;
   $('rows').innerHTML = rows.map(b => `<tr>
@@ -164,6 +186,59 @@ async function load() {
     <td><input value="${esc(b.notes)}" onchange="patch(${b.id},{notes:this.value})" style="width:160px"></td>
   </tr>`).join('');
 }
+// ---- Search history ----
+let ACTIVE = null, HIST = [];
+const SRC = { osm: 'OpenStreetMap', google: 'Google', csv: 'CSV import' };
+async function loadHistory() {
+  HIST = await api('/api/searches');
+  $('hist').innerHTML = HIST.length ? HIST.map(h => `<tr>
+    <td><small>${when(h.started_at)}</small></td>
+    <td>${SRC[h.source] || h.source}${h.label && h.source === 'csv' ? `<br><small>${esc(h.label)}</small>` : ''}</td>
+    <td>${esc([h.city, h.state].filter(Boolean).join(', ') || '—')}</td>
+    <td><small>${esc((h.categories || '').replace(/,/g, ', ') || 'all')}</small></td>
+    <td class="st-${h.status}">${h.status === 'running' ? 'running…' : h.status === 'failed' ? `failed <small title="${esc(h.error || '')}">ⓘ</small>` : `${h.found} <small>(${h.inserted} new)</small>`}</td>
+    <td><small>${h.with_phone} / ${h.with_email}</small></td>
+    <td class="act" style="white-space:nowrap">
+      ${h.found ? `<button onclick="openSearch(${h.id})">View</button> <a href="/api/export.csv?search=${h.id}"><button class="sec">CSV</button></a>` : ''}
+      <button class="sec" title="Remove from history (businesses stay in your leads)" onclick="removeSearch(${h.id})">✕</button></td>
+  </tr>`).join('') : '<tr><td colspan="7"><small>No searches yet. Pick a state and click Search.</small></td></tr>';
+}
+function openSearch(id) {
+  ACTIVE = id;
+  $('farea').value = ''; $('fcat').value = ''; $('fstatus').value = ''; $('fhas').value = ''; $('q').value = '';
+  load();
+  $('activeSearch').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function clearSearch() { ACTIVE = null; load(); }
+function renderActive() {
+  const h = HIST.find(x => x.id === ACTIVE);
+  $('activeSearch').innerHTML = ACTIVE ? `<span class="chip-active">Showing: ${h ? `${SRC[h.source]} · ${esc([h.city, h.state].filter(Boolean).join(', '))} · ${when(h.started_at)}` : 'search #' + ACTIVE}<button onclick="clearSearch()" title="Show all leads">✕</button></span>` : '';
+}
+async function removeSearch(id) {
+  if (!confirm('Remove this search from history? The businesses it found stay in your leads.')) return;
+  await api('/api/searches/' + id, { method: 'DELETE' });
+  if (ACTIVE === id) ACTIVE = null;
+  loadHistory().then(load);
+}
+
+// ---- Keep filters across refreshes ----
+function saveFilters() {
+  try { localStorage.setItem('wc_filters', JSON.stringify({ q: $('q').value, area: $('farea').value, cat: $('fcat').value, status: $('fstatus').value, has: $('fhas').value, active: ACTIVE })); } catch {}
+}
+function restoreFilters() {
+  let f = {}; try { f = JSON.parse(localStorage.getItem('wc_filters') || '{}'); } catch {}
+  $('q').value = f.q || ''; $('fcat').value = f.cat || ''; $('fstatus').value = f.status || ''; $('fhas').value = f.has || '';
+  if (f.area && [...$('farea').options].some(o => o.value === f.area)) $('farea').value = f.area;
+  ACTIVE = HIST.some(h => h.id === f.active) ? f.active : null;
+}
+
+// ---- Storage check ----
+async function checkStorage() {
+  const h = await api('/api/health');
+  $('banner').innerHTML = h.persistent ? '' : `<div class="banner"><span class="t">⚠ Your leads are not being saved permanently</span>${esc(h.problem)}
+    <br><small>Fix: in Railway, right-click the service → <b>Attach Volume</b> → mount path <code>/data</code>, then add the variable <code>DB_PATH=/data/outreach.db</code>.</small></div>`;
+}
+
 function debounced() { clearTimeout(timer); timer = setTimeout(load, 300); }
 const patch = (id, body) => api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify(body) }).then(loadStats);
 
@@ -190,8 +265,8 @@ async function importCsv(input) {
   const f = input.files[0]; if (!f) return;
   try {
     const { state, city } = findLoc();
-    const r = await api('/api/import?' + new URLSearchParams({ state, city: city || '' }), { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await f.text() });
-    alert(`Imported ${r.rows} rows, ${r.inserted} new businesses. Rows without a state were put in ${state}${city ? ', ' + city : ''}.`); loadLocations(); loadStats(); load();
+    const r = await api('/api/import?' + new URLSearchParams({ state, city: city || '', file: f.name }), { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await f.text() });
+    alert(`Imported ${r.rows} rows, ${r.inserted} new businesses. Rows without a state were put in ${state}${city ? ', ' + city : ''}.`); loadLocations(); loadStats(); loadHistory().then(() => openSearch(r.search_id));
   } catch (e) { alert('Import failed: ' + e.message); }
   input.value = '';
 }
@@ -211,11 +286,22 @@ function send() {
   if (live && !state && !confirm('This will message businesses in ALL states. Continue?')) return;
   job('send', { state, city, channel: $('channel').value, step: $('step').value, limit: $('limit').value || undefined, only: selCats(), live });
 }
+let LAST_RUNNING = false, POLLED_ONCE = false;
 async function poll() {
   const j = await api('/api/jobs');
   $('log').textContent = j.log.join('\n') || 'Idle.';
   $('log').scrollTop = 1e9;
-  if (j.running) setTimeout(poll, 1500); else { loadLocations(); loadStats(); load(); }
+  if (j.running) { setTimeout(poll, 1500); if (/^(osm|discover)$/.test(j.name)) loadHistory(); }
+  else {
+    loadLocations(); loadStats();
+    loadHistory().then(() => {
+      // After a search finishes, show what it found
+      if (/^(osm|discover)$/.test(j.name || '') && LAST_RUNNING && HIST[0]?.status === 'done') openSearch(HIST[0].id); else load();
+      LAST_RUNNING = false;
+    });
+  }
+  if (j.running) LAST_RUNNING = true;
+  POLLED_ONCE = true;
 }
 
 let CHANNELS = ['email', 'sms'];
@@ -259,7 +345,12 @@ function findLoc() {
   return loc;
 }
 
-loadChannels().then(() => { loadCats(); loadSources(); loadLocations().then(() => { loadStats(); load(); }); poll(); });
+checkStorage();
+loadChannels().then(async () => {
+  await loadCats(); loadSources();
+  await loadLocations(); await loadHistory();
+  restoreFilters(); loadStats(); load(); poll();
+});
 setInterval(() => { if (document.visibilityState === 'visible') { loadStats(); load(); } }, 30000);
 </script>
 </body>

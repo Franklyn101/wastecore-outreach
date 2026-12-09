@@ -48,10 +48,14 @@ function importCsvText(text, defaults = {}) {
   return { rows: rows.length, inserted };
 }
 
-function exportCsv() {
+function exportCsv({ search, state, city } = {}) {
   const cols = ['id', 'name', 'category', 'state', 'city', 'phone', 'whatsapp', 'email', 'website', 'address', 'rating', 'status', 'opted_out', 'notes'];
   const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-  const rows = db.prepare(`SELECT ${cols.join(',')} FROM businesses ORDER BY state, city, category, name`).all();
+  const where = ['1=1'], args = [];
+  if (search) { where.push('id IN (SELECT business_id FROM search_results WHERE search_id = ?)'); args.push(Number(search)); }
+  if (state) { where.push('state = ?'); args.push(state); }
+  if (city) { where.push('city = ?'); args.push(city); }
+  const rows = db.prepare(`SELECT ${cols.join(',')} FROM businesses WHERE ${where.join(' AND ')} ORDER BY state, city, category, name`).all(...args);
   return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
 }
 

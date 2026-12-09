@@ -106,6 +106,12 @@ The dashboard shows, for each channel, how many messages were sent, delivered, o
 
 For unsubscribe links and the WhatsApp webhook to work, the tool must be reachable on the internet. Deploy it to a small VPS or Render/Railway with a persistent disk (the database is the `outreach.db` file), then set `PUBLIC_URL` to that address. Set `DASHBOARD_PASSWORD`.
 
+### Search history
+
+Every search (OpenStreetMap or Google) and every CSV import is saved under **Search history** on the dashboard, with the businesses it returned. Click **View** to see them again, or **CSV** to download them. Removing a search from the history keeps its businesses in your leads. Your filters are also remembered when you refresh the page.
+
+If the dashboard shows a red **"not being saved permanently"** warning, the database isn't on a Railway Volume. Fix that before collecting more leads.
+
 ### Deploying on Railway
 1. On railway.com, choose **New Project → Deploy from GitHub repo** and pick this repo. Railway detects Node and runs `npm start`.
 2. Right-click the service, choose **Attach Volume** and set the mount path to `/data`. Without a volume, the database is wiped on every redeploy.

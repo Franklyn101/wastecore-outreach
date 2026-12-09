@@ -1,7 +1,7 @@
 require('dotenv').config({ quiet: true });
 const express = require('express');
 const path = require('path');
-const { db, stats, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness } = require('./src/db');
+const { db, stats, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness, startSearch, finishSearch, storageInfo } = require('./src/db');
 const { normalizeNG, isMobileNG } = require('./src/phone');
 const { STATES, findState } = require('./src/locations');
 
@@ -79,10 +79,11 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('/api/stats', (req, res) => res.json(stats()));
 
 app.get('/api/businesses', (req, res) => {
-  const { q = '', category = '', status = '', has = '', state = '', city = '' } = req.query;
+  const { q = '', category = '', status = '', has = '', state = '', city = '', search = '' } = req.query;
   const where = ['1=1'], args = [];
   if (q) { where.push('(name LIKE ? OR address LIKE ? OR email LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   if (category) { where.push('category = ?'); args.push(category); }
+  if (search) { where.push('b.id IN (SELECT business_id FROM search_results WHERE search_id = ?)'); args.push(Number(search)); }
   if (state) { where.push('state = ?'); args.push(state); }
   if (city) { where.push('city = ?'); args.push(city); }
   if (status === 'opted_out') where.push('opted_out = 1');
@@ -92,7 +93,7 @@ app.get('/api/businesses', (req, res) => {
   if (has === 'missing') where.push('phone IS NULL AND email IS NULL AND opted_out = 0');
   if (has === 'opened') where.push("EXISTS (SELECT 1 FROM messages m WHERE m.business_id = b.id AND m.opened_at IS NOT NULL)");
   if (has === 'clicked') where.push("EXISTS (SELECT 1 FROM messages m WHERE m.business_id = b.id AND m.clicked_at IS NOT NULL)");
-  const rows = db.prepare(`SELECT b.* FROM businesses b WHERE ${where.join(' AND ')} ORDER BY b.id DESC LIMIT 1000`).all(...args);
+  const rows = db.prepare(`SELECT b.* FROM businesses b WHERE ${where.join(' AND ')} ORDER BY b.id DESC LIMIT 2000`).all(...args);
   const msgStmt = db.prepare(`SELECT channel, step, status, sent_at, delivered_at, opened_at, open_count, clicked_at, click_count, delivery_status
     FROM messages WHERE business_id = ? AND status IN ('sent','failed') ORDER BY id`);
   for (const r of rows) r.messages = msgStmt.all(r.id);
@@ -138,8 +139,13 @@ app.post('/api/businesses', (req, res) => {
 });
 
 app.post('/api/import', express.text({ type: '*/*', limit: '5mb' }), (req, res) => {
-  try { res.json(require('./src/csv').importCsvText(String(req.body || ''), { state: findState(req.query.state)?.name, city: req.query.city || null })); }
-  catch (e) { res.status(400).json({ error: e.message }); }
+  const state = findState(req.query.state)?.name, city = req.query.city || null;
+  const sid = startSearch({ source: 'csv', state, city, label: String(req.query.file || 'CSV import').slice(0, 80) });
+  try {
+    const r = require('./src/csv').importCsvText(String(req.body || ''), { state, city });
+    finishSearch(sid);
+    res.json({ ...r, search_id: sid });
+  } catch (e) { finishSearch(sid, { error: e.message }); res.status(400).json({ error: e.message }); }
 });
 
 app.get('/api/locations', (req, res) => res.json({
@@ -151,8 +157,25 @@ app.get('/api/locations', (req, res) => res.json({
 app.get('/api/sources', (req, res) => res.json({ google: !!process.env.GOOGLE_PLACES_API_KEY, osm: true }));
 
 app.get('/api/export.csv', (req, res) => {
-  res.type('text/csv').attachment('wastecore-leads.csv').send(require('./src/csv').exportCsv());
+  const { search, state, city } = req.query;
+  const name = search ? `wastecore-search-${search}.csv` : state ? `wastecore-${[state, city].filter(Boolean).join('-').replace(/\s+/g, '-')}.csv` : 'wastecore-leads.csv';
+  res.type('text/csv').attachment(name).send(require('./src/csv').exportCsv({ search, state, city }));
 });
+
+app.get('/api/searches', (req, res) => {
+  res.json(db.prepare(`SELECT s.*,
+      (SELECT COUNT(*) FROM search_results r JOIN businesses b ON b.id = r.business_id WHERE r.search_id = s.id AND b.phone IS NOT NULL) AS with_phone,
+      (SELECT COUNT(*) FROM search_results r JOIN businesses b ON b.id = r.business_id WHERE r.search_id = s.id AND b.email IS NOT NULL) AS with_email
+    FROM searches s ORDER BY s.id DESC LIMIT 200`).all());
+});
+// Removes the search from history only — the businesses stay in your leads
+app.delete('/api/searches/:id', (req, res) => {
+  db.prepare('DELETE FROM search_results WHERE search_id = ?').run(req.params.id);
+  db.prepare('DELETE FROM searches WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+app.get('/api/health', (req, res) => res.json(storageInfo()));
 
 // Background jobs: one at a time, log streamed by polling
 let job = { running: false, name: null, log: [] };
@@ -168,12 +191,19 @@ const startJob = (name, fn) => {
   return true;
 };
 
+// Run a search and save it (with its results) to the search history
+async function recorded(source, b, fn) {
+  const sid = startSearch({ source, state: findState(b.state)?.name || b.state, city: b.city, categories: b.only });
+  try { const r = await fn(); finishSearch(sid); return { ...r, search_id: sid }; }
+  catch (e) { finishSearch(sid, { error: e.message }); throw e; }
+}
+
 app.post('/api/jobs/:name', (req, res) => {
   const { name } = req.params;
   const b = req.body || {};
   const fns = {
-    discover: () => require('./src/places').discover({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city }),
-    osm: () => require('./src/osm').discoverOSM({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city }),
+    discover: () => recorded('google', b, () => require('./src/places').discover({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city })),
+    osm: () => recorded('osm', b, () => require('./src/osm').discoverOSM({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city })),
     enrich: () => require('./src/enrich').enrichAll({ limit: Number(b.limit) || 500 }),
     send: log => require('./src/campaign').run({
       channel: b.channel, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,

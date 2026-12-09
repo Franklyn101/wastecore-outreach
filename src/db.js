@@ -88,6 +88,52 @@ if (!bizCols.includes('state')) {
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_biz_state ON businesses(state, city)');
 
+// ---- Search history: every search/import is saved with the businesses it returned ----
+db.exec(`
+CREATE TABLE IF NOT EXISTS searches (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  source      TEXT,          -- osm | google | csv
+  state       TEXT,
+  city        TEXT,
+  categories  TEXT,          -- comma list, empty = all
+  label       TEXT,          -- e.g. file name for imports
+  found       INTEGER DEFAULT 0,
+  inserted    INTEGER DEFAULT 0,
+  status      TEXT DEFAULT 'running',  -- running | done | failed
+  error       TEXT,
+  started_at  TEXT DEFAULT (datetime('now')),
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS search_results (
+  search_id   INTEGER REFERENCES searches(id) ON DELETE CASCADE,
+  business_id INTEGER REFERENCES businesses(id),
+  is_new      INTEGER DEFAULT 0,
+  PRIMARY KEY (search_id, business_id)
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+INSERT OR IGNORE INTO meta (key, value) VALUES ('created_at', datetime('now'));
+`);
+// Searches still "running" when the app restarted never finished
+db.exec("UPDATE searches SET status = 'failed', error = 'App restarted before this finished', finished_at = datetime('now') WHERE status = 'running'");
+
+let currentSearch = null;
+function startSearch({ source, state, city, categories, label }) {
+  const r = db.prepare(`INSERT INTO searches (source, state, city, categories, label) VALUES (?, ?, ?, ?, ?)`)
+    .run(source, state || null, city || null, (categories || []).join(','), label || null);
+  currentSearch = Number(r.lastInsertRowid);
+  return currentSearch;
+}
+function finishSearch(id, { error } = {}) {
+  const c = db.prepare('SELECT COUNT(*) found, SUM(is_new) inserted FROM search_results WHERE search_id = ?').get(id);
+  db.prepare(`UPDATE searches SET status = ?, error = ?, found = ?, inserted = ?, finished_at = datetime('now') WHERE id = ?`)
+    .run(error ? 'failed' : 'done', error || null, c.found || 0, c.inserted || 0, id);
+  if (currentSearch === id) currentSearch = null;
+}
+function linkResult(businessId, isNew) {
+  if (!currentSearch) return;
+  db.prepare('INSERT OR IGNORE INTO search_results (search_id, business_id, is_new) VALUES (?, ?, ?)').run(currentSearch, businessId, isNew ? 1 : 0);
+}
+
 const token = () => crypto.randomBytes(12).toString('hex');
 const shortToken = () => crypto.randomBytes(5).toString('base64url'); // 7 chars, fits in SMS links
 
@@ -102,13 +148,16 @@ function upsertBusiness(b) {
         address = COALESCE(address, @address), rating = COALESCE(@rating, rating),
         state = COALESCE(state, @state), city = COALESCE(city, @city)
       WHERE id = @id`).run({ ...nullify(b), id: existing.id });
+    linkResult(existing.id, false);
     return { id: existing.id, inserted: false };
   }
   const r = db.prepare(`INSERT INTO businesses
       (place_id, name, category, address, phone, whatsapp, website, email, rating, state, city, unsub_token)
       VALUES (@place_id, @name, @category, @address, @phone, @whatsapp, @website, @email, @rating, @state, @city, @unsub_token)`)
     .run({ ...nullify(b), unsub_token: token() });
-  return { id: Number(r.lastInsertRowid), inserted: true };
+  const id = Number(r.lastInsertRowid);
+  linkResult(id, true);
+  return { id, inserted: true };
 }
 
 function nullify(b) {
@@ -195,5 +244,20 @@ function stats() {
   };
 }
 
-module.exports = { db, upsertBusiness, optOut, sentToday, logMessage, stats, shortToken,
+// ---- Is the database on permanent storage? ----
+function storageInfo() {
+  const file = db.prepare('PRAGMA database_list').all().find(d => d.name === 'main')?.file || '';
+  const onRailway = !!(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+  const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH || '';
+  const persistent = !onRailway || (!!volume && file.startsWith(volume));
+  let problem = null;
+  if (onRailway && !volume) problem = 'No Railway Volume is attached. Your leads and search history are wiped every time the app redeploys or restarts.';
+  else if (onRailway && !persistent) problem = `A Volume is attached at ${volume}, but the database is saved at ${file}. Set DB_PATH=${volume.replace(/\/$/, '')}/outreach.db in Railway Variables.`;
+  return {
+    persistent, problem, file, volume: volume || null,
+    created_at: db.prepare("SELECT value FROM meta WHERE key = 'created_at'").get()?.value,
+  };
+}
+
+module.exports = { startSearch, finishSearch, storageInfo, db, upsertBusiness, optOut, sentToday, logMessage, stats, shortToken,
   trackOpen, trackClick, trackProviderStatus };
