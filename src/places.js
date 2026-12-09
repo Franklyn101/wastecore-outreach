@@ -31,6 +31,9 @@ async function searchText(query, pageToken, box) {
 
 async function discover({ only, state, city } = {}) {
   const loc = resolveLocation({ state, city });
+  // Safety cap so one click can't use up Google's free monthly allowance (e.g. "whole state" of Lagos).
+  const maxRequests = Number(process.env.GOOGLE_MAX_REQUESTS_PER_RUN || 300);
+  let requests = 0;
   // Whole state = search each of its listed cities in turn
   const cities = loc.city ? [loc.city] : loc.state.cities;
   let inserted = 0, seen = 0;
@@ -43,7 +46,12 @@ async function discover({ only, state, city } = {}) {
         const text = q.replace('{place}', `${c.name}, ${loc.state.name}`);
         let pageToken, pages = 0;
         do {
+          if (requests >= maxRequests) {
+            console.log(`  Stopped at the safety limit of ${maxRequests} Google requests (GOOGLE_MAX_REQUESTS_PER_RUN). Run again tomorrow or pick a single city.`);
+            return { area: loc.city ? `${loc.city.name}, ${loc.state.name}` : loc.state.name, seen, inserted, requests, stopped_at_limit: true };
+          }
           const data = await searchText(text, pageToken, box);
+          requests++;
           for (const p of data.places || []) {
             if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') continue;
             seen++;
@@ -63,7 +71,7 @@ async function discover({ only, state, city } = {}) {
       }
     }
   }
-  return { area: loc.city ? `${loc.city.name}, ${loc.state.name}` : `${loc.state.name} (${cities.length} cities)`, seen, inserted };
+  return { area: loc.city ? `${loc.city.name}, ${loc.state.name}` : `${loc.state.name} (${cities.length} cities)`, seen, inserted, requests };
 }
 
 module.exports = { discover };
