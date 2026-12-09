@@ -37,7 +37,7 @@
 </style>
 </head>
 <body>
-<header><h1>WasteCore Outreach</h1><span>Yenagoa business prospecting</span><a href="/add.html" style="margin-left:auto;color:#fff;font-weight:600">＋ Quick add (phone)</a></header>
+<header><h1>WasteCore Outreach</h1><span>Business prospecting across Nigeria</span><a href="/add.html" style="margin-left:auto;color:#fff;font-weight:600">＋ Quick add (phone)</a></header>
 <main>
   <div class="cards" id="cards"></div>
 
@@ -46,19 +46,24 @@
   <div class="panels">
     <div class="panel">
       <h3>1 · Find businesses</h3>
+      <div class="row">
+        <select id="lstate" onchange="fillCities()"></select>
+        <select id="lcity"></select>
+      </div>
       <div class="row chips" id="cats"></div>
       <div class="row">
-        <button onclick="job('osm',{only:selCats()})">Search OpenStreetMap</button>
-        <button id="gbtn" class="sec" onclick="job('discover',{only:selCats()})" title="Needs GOOGLE_PLACES_API_KEY">Search Google Places</button>
+        <button onclick="job('osm',{only:selCats(),...findLoc()})">Search OpenStreetMap</button>
+        <button id="gbtn" class="sec" onclick="job('discover',{only:selCats(),...findLoc()})" title="Needs GOOGLE_PLACES_API_KEY">Search Google Places</button>
         <button class="sec" onclick="job('enrich',{})">Find emails on websites</button>
         <a href="/api/export.csv"><button class="sec">Export CSV</button></a>
       </div>
       <div class="row">
         <input type="file" id="csvfile" accept=".csv,text/csv" style="display:none" onchange="importCsv(this)"><button class="sec" onclick="$('csvfile').click()">Import CSV</button>
-        <small style="color:var(--mut)">Columns: name, category, phone, email, website, address</small>
+        <small style="color:var(--mut)">Columns: name, category, state, city, phone, email, website, address (rows without a state go to the state picked above)</small>
       </div>
       <h3 style="margin-top:16px">2 · Send</h3>
       <div class="row">
+        <select id="sarea" title="Which businesses to message"></select>
         <select id="channel"></select>
         <select id="step"><option value="1">First message</option><option value="2">Follow-up (email)</option></select>
         <input id="limit" type="number" placeholder="Limit" style="width:90px">
@@ -72,6 +77,7 @@
 
   <div class="row">
     <input id="q" placeholder="Search name, address, email" oninput="debounced()">
+    <select id="farea" onchange="load()"></select>
     <select id="fcat" onchange="load()"><option value="">All categories</option></select>
     <select id="fstatus" onchange="load()">
       <option value="">Any status</option><option>new</option><option>contacted</option><option>replied</option>
@@ -143,11 +149,12 @@ async function loadCats() {
 const selCats = () => [...document.querySelectorAll('#cats input:checked')].map(i => i.value);
 
 async function load() {
-  const p = new URLSearchParams({ q: $('q').value, category: $('fcat').value, status: $('fstatus').value, has: $('fhas').value });
+  const [state = '', city = ''] = ($('farea').value || '').split('|');
+  const p = new URLSearchParams({ q: $('q').value, category: $('fcat').value, status: $('fstatus').value, has: $('fhas').value, state, city });
   const rows = await api('/api/businesses?' + p);
   $('count').textContent = `${rows.length} shown`;
   $('rows').innerHTML = rows.map(b => `<tr>
-    <td><b>${esc(b.name)}</b><br><small>${esc(b.address)}</small>${b.website ? `<br><small><a href="${esc(b.website)}" target="_blank">website</a></small>` : ''}</td>
+    <td><b>${esc(b.name)}</b><br><small>${esc(b.address)}</small>${b.state ? `<br><small>📍 ${esc([b.city, b.state].filter(Boolean).join(', '))}</small>` : ''}${b.website ? `<br><small><a href="${esc(b.website)}" target="_blank">website</a></small>` : ''}</td>
     <td><span class="tag">${esc(b.category)}</span></td>
     <td>${contactCell(b)}</td>
     <td>${(b.messages || []).map(msgBadge).join('<br>') || '<small>—</small>'}</td>
@@ -162,7 +169,7 @@ const patch = (id, body) => api('/api/businesses/' + id, { method: 'PATCH', body
 
 // Contact cell: shows details, or quick inputs + a Google search link when something is missing
 function contactCell(b) {
-  const q = encodeURIComponent(`${b.name} Yenagoa phone number`);
+  const q = encodeURIComponent(`${b.name} ${b.city || b.state || ''} Nigeria phone number`);
   const find = `<a class="find" href="https://www.google.com/search?q=${q}" target="_blank" rel="noopener">🔍 Find</a>`;
   const phone = b.phone ? `${esc(b.phone)}${b.whatsapp ? ' <small>(mobile)</small>' : ''}`
     : `<input class="ci" placeholder="Phone" onchange="saveContact(${b.id},'phone',this)">`;
@@ -182,8 +189,9 @@ async function saveContact(id, field, input) {
 async function importCsv(input) {
   const f = input.files[0]; if (!f) return;
   try {
-    const r = await api('/api/import', { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await f.text() });
-    alert(`Imported ${r.rows} rows, ${r.inserted} new businesses.`); loadStats(); load();
+    const { state, city } = findLoc();
+    const r = await api('/api/import?' + new URLSearchParams({ state, city: city || '' }), { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await f.text() });
+    alert(`Imported ${r.rows} rows, ${r.inserted} new businesses. Rows without a state were put in ${state}${city ? ', ' + city : ''}.`); loadLocations(); loadStats(); load();
   } catch (e) { alert('Import failed: ' + e.message); }
   input.value = '';
 }
@@ -199,13 +207,15 @@ async function job(name, body) {
 function send() {
   const live = $('live').checked;
   if (live && !confirm(`Send real ${$('channel').value} messages now?`)) return;
-  job('send', { channel: $('channel').value, step: $('step').value, limit: $('limit').value || undefined, only: selCats(), live });
+  const [state = '', city = ''] = ($('sarea').value || '').split('|');
+  if (live && !state && !confirm('This will message businesses in ALL states. Continue?')) return;
+  job('send', { state, city, channel: $('channel').value, step: $('step').value, limit: $('limit').value || undefined, only: selCats(), live });
 }
 async function poll() {
   const j = await api('/api/jobs');
   $('log').textContent = j.log.join('\n') || 'Idle.';
   $('log').scrollTop = 1e9;
-  if (j.running) setTimeout(poll, 1500); else { loadStats(); load(); }
+  if (j.running) setTimeout(poll, 1500); else { loadLocations(); loadStats(); load(); }
 }
 
 let CHANNELS = ['email', 'sms'];
@@ -216,7 +226,40 @@ async function loadChannels() {
   if (!CHANNELS.includes('whatsapp')) $('fhas').querySelector('option[value="whatsapp"]')?.remove();
 }
 
-loadChannels().then(() => { loadCats(); loadSources(); loadStats(); load(); poll(); });
+// ---- Locations ----
+let LOC = { states: [], have: [] };
+async function loadLocations() {
+  LOC = await api('/api/locations');
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem('wc_loc') || '{}'); } catch {}
+  $('lstate').innerHTML = LOC.states.map(s => `<option>${esc(s.name)}</option>`).join('');
+  $('lstate').value = saved.state || LOC.default || 'Bayelsa';
+  fillCities(saved.city);
+  // Areas that already have leads (for filtering the table and choosing who to message)
+  const opts = [];
+  const byState = {};
+  for (const h of LOC.have) { if (!h.state) continue; (byState[h.state] ||= []).push(h); }
+  for (const [st, rows] of Object.entries(byState)) {
+    opts.push([st, `${st} (${rows.reduce((a, r) => a + r.n, 0)})`]);
+    for (const r of rows) if (r.city) opts.push([`${st}|${r.city}`, `   ${st} › ${r.city} (${r.n})`]);
+  }
+  const keepF = $('farea').value, keepS = $('sarea').value;
+  $('farea').innerHTML = `<option value="">All areas</option>` + opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  $('sarea').innerHTML = `<option value="">All areas</option>` + opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  $('farea').value = keepF; $('sarea').value = keepS;
+}
+function fillCities(keep) {
+  const st = LOC.states.find(s => s.name === $('lstate').value);
+  $('lcity').innerHTML = `<option value="">Whole state</option>` + (st?.cities || []).map(c => `<option>${esc(c)}</option>`).join('');
+  if (keep && st?.cities.includes(keep)) $('lcity').value = keep;
+  else if (st?.cities.length) $('lcity').value = st.cities[0];
+}
+function findLoc() {
+  const loc = { state: $('lstate').value, city: $('lcity').value };
+  try { localStorage.setItem('wc_loc', JSON.stringify(loc)); } catch {}
+  return loc;
+}
+
+loadChannels().then(() => { loadCats(); loadSources(); loadLocations().then(() => { loadStats(); load(); }); poll(); });
 setInterval(() => { if (document.visibilityState === 'visible') { loadStats(); load(); } }, 30000);
 </script>
 </body>

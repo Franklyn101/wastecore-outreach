@@ -78,30 +78,41 @@ for (const [col, type] of [
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_token ON messages(track_token);
          CREATE INDEX IF NOT EXISTS idx_msg_provider ON messages(provider_id);`);
 
+// ---- Location columns (multi-state support) ----
+const bizCols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+if (!bizCols.includes('state')) {
+  db.exec('ALTER TABLE businesses ADD COLUMN state TEXT');
+  db.exec('ALTER TABLE businesses ADD COLUMN city TEXT');
+  // Everything collected before this existed was Yenagoa
+  db.exec("UPDATE businesses SET state = 'Bayelsa', city = 'Yenagoa' WHERE state IS NULL");
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_biz_state ON businesses(state, city)');
+
 const token = () => crypto.randomBytes(12).toString('hex');
 const shortToken = () => crypto.randomBytes(5).toString('base64url'); // 7 chars, fits in SMS links
 
 function upsertBusiness(b) {
   const existing = b.place_id
     ? db.prepare('SELECT id FROM businesses WHERE place_id = ?').get(b.place_id)
-    : db.prepare("SELECT id FROM businesses WHERE name = ? AND IFNULL(phone,'') = IFNULL(?, '')").get(b.name, b.phone);
+    : db.prepare("SELECT id FROM businesses WHERE name = ? AND IFNULL(phone,'') = IFNULL(?, '') AND IFNULL(state,'') = IFNULL(?, '')").get(b.name, b.phone, b.state ?? null);
   if (existing) {
     db.prepare(`UPDATE businesses SET
         phone = COALESCE(phone, @phone), whatsapp = COALESCE(whatsapp, @whatsapp),
         website = COALESCE(website, @website), email = COALESCE(email, @email),
-        address = COALESCE(address, @address), rating = COALESCE(@rating, rating)
+        address = COALESCE(address, @address), rating = COALESCE(@rating, rating),
+        state = COALESCE(state, @state), city = COALESCE(city, @city)
       WHERE id = @id`).run({ ...nullify(b), id: existing.id });
     return { id: existing.id, inserted: false };
   }
   const r = db.prepare(`INSERT INTO businesses
-      (place_id, name, category, address, phone, whatsapp, website, email, rating, unsub_token)
-      VALUES (@place_id, @name, @category, @address, @phone, @whatsapp, @website, @email, @rating, @unsub_token)`)
+      (place_id, name, category, address, phone, whatsapp, website, email, rating, state, city, unsub_token)
+      VALUES (@place_id, @name, @category, @address, @phone, @whatsapp, @website, @email, @rating, @state, @city, @unsub_token)`)
     .run({ ...nullify(b), unsub_token: token() });
   return { id: Number(r.lastInsertRowid), inserted: true };
 }
 
 function nullify(b) {
-  const keys = ['place_id', 'name', 'category', 'address', 'phone', 'whatsapp', 'website', 'email', 'rating'];
+  const keys = ['place_id', 'name', 'category', 'address', 'phone', 'whatsapp', 'website', 'email', 'rating', 'state', 'city'];
   return Object.fromEntries(keys.map(k => [k, b[k] ?? null]));
 }
 
@@ -175,6 +186,7 @@ function stats() {
     with_email: one("SELECT COUNT(*) n FROM businesses WHERE email IS NOT NULL"),
     with_phone: one("SELECT COUNT(*) n FROM businesses WHERE phone IS NOT NULL"),
     opted_out: one('SELECT COUNT(*) n FROM businesses WHERE opted_out = 1'),
+    by_state: db.prepare('SELECT state, COUNT(*) n FROM businesses GROUP BY state ORDER BY n DESC').all(),
     by_category: db.prepare('SELECT category, COUNT(*) n FROM businesses GROUP BY category ORDER BY n DESC').all(),
     by_status: db.prepare('SELECT status, COUNT(*) n FROM businesses GROUP BY status').all(),
     sent: db.prepare("SELECT channel, step, COUNT(*) n FROM messages WHERE status='sent' GROUP BY channel, step").all(),

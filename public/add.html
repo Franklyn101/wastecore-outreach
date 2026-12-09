@@ -37,7 +37,14 @@
   <label>Email</label>
   <input name="email" type="email" inputmode="email" placeholder="optional">
 
-  <label>Location / street</label>
+  <label>State</label>
+  <select name="state" id="state"></select>
+
+  <label>City / town</label>
+  <input name="city" list="cities" placeholder="e.g. Yenagoa">
+  <datalist id="cities"></datalist>
+
+  <label>Street / area</label>
   <input name="address" placeholder="e.g. Mbiama-Yenagoa Rd, Kpansia">
 
   <label>Notes</label>
@@ -58,8 +65,23 @@ document.getElementById('cats').onclick = e => {
   f.category.value = k;
   document.querySelectorAll('#cats button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
 };
-// Remember the last street so a row of shops is quick to enter
-try { f.address.value = localStorage.getItem('wc_last_address') || ''; } catch {}
+// Remember the last state, city and street so a row of shops is quick to enter
+let LOC = { states: [] };
+const remembered = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+f.address.value = remembered('wc_last_address');
+fetch('/api/locations').then(r => r.json()).then(d => {
+  LOC = d;
+  f.state.innerHTML = d.states.map(s => `<option>${s.name}</option>`).join('');
+  f.state.value = remembered('wc_last_state') || d.default || 'Bayelsa';
+  f.city.value = remembered('wc_last_city');
+  fillCities();
+});
+function fillCities() {
+  const st = LOC.states.find(s => s.name === f.state.value);
+  document.getElementById('cities').innerHTML = (st?.cities || []).map(c => `<option value="${c}">`).join('');
+  if (st && f.city.value && !st.cities.includes(f.city.value) && remembered('wc_last_state') !== f.state.value) f.city.value = '';
+}
+f.state.onchange = () => { f.city.value = ''; fillCities(); };
 
 f.onsubmit = async e => {
   e.preventDefault();
@@ -69,7 +91,11 @@ f.onsubmit = async e => {
     const r = await fetch('/api/businesses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Could not save');
-    try { localStorage.setItem('wc_last_address', body.address || ''); } catch {}
+    try {
+      localStorage.setItem('wc_last_address', body.address || '');
+      localStorage.setItem('wc_last_state', body.state || '');
+      localStorage.setItem('wc_last_city', body.city || '');
+    } catch {}
     msg.className = 'msg ok';
     msg.textContent = `${d.inserted ? 'Saved' : 'Updated existing'} ✓  ·  ${d.added_today} added today`;
     ['name', 'phone', 'email', 'notes'].forEach(k => f[k].value = '');

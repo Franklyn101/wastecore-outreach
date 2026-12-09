@@ -24,9 +24,11 @@ const trackOn = () => process.env.TRACKING !== 'off';
 const enabledChannels = () => (process.env.CHANNELS || 'email,sms').split(',').map(c => c.trim()).filter(Boolean);
 
 // Who is due a message on this channel?
-function queue(channel, { step, categories, limit }) {
+function queue(channel, { step, categories, limit, state, city }) {
   const addr = { email: 'email', whatsapp: 'whatsapp', sms: 'phone' }[channel];
   const catFilter = categories?.length ? `AND b.category IN (${categories.map(() => '?').join(',')})` : '';
+  const locFilter = (state ? 'AND b.state = ? ' : '') + (city ? 'AND b.city = ? ' : '');
+  const locArgs = [state, city].filter(Boolean);
   const stepFilter = step === 1
     ? `AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.business_id = b.id AND m.channel = ? AND m.status = 'sent')`
     : `AND b.status = 'contacted'
@@ -37,9 +39,9 @@ function queue(channel, { step, categories, limit }) {
   return db.prepare(`SELECT b.* FROM businesses b
     WHERE b.${addr} IS NOT NULL AND b.opted_out = 0
       AND b.status IN ('new', 'contacted')
-      ${stepFilter} ${catFilter}
+      ${stepFilter} ${catFilter} ${locFilter}
     ORDER BY b.rating DESC NULLS LAST, b.id
-    LIMIT ?`).all(...args, ...(categories || []), limit);
+    LIMIT ?`).all(...args, ...(categories || []), ...locArgs, limit);
 }
 
 async function sendOne(channel, b, step, dryRun, t) {
@@ -64,14 +66,15 @@ async function sendOne(channel, b, step, dryRun, t) {
   throw new Error('Unknown channel ' + channel);
 }
 
-async function run({ channel, step = 1, limit, categories, dryRun = true, log = console.log }) {
+async function run({ channel, step = 1, limit, categories, state, city, dryRun = true, log = console.log }) {
   if (!enabledChannels().includes(channel)) throw new Error(`${channel} is switched off. Add it to CHANNELS in .env to use it.`);
   if (step === 2 && channel !== 'email') throw new Error('Follow-ups are email-only (repeat WhatsApp/SMS to strangers gets you blocked).');
   const remaining = Math.max(0, LIMITS[channel]() - sentToday(channel));
   const max = Math.min(limit ?? remaining, remaining);
   if (!dryRun && max === 0) { log(`Daily ${channel} limit reached (${LIMITS[channel]()}). Try again tomorrow.`); return { sent: 0, failed: 0 }; }
-  const rows = queue(channel, { step, categories, limit: dryRun ? (limit ?? 5) : max });
-  log(`${dryRun ? '[DRY RUN] ' : ''}${channel} step ${step}: ${rows.length} to send (${remaining} left today)`);
+  const rows = queue(channel, { step, categories, state, city, limit: dryRun ? (limit ?? 5) : max });
+  const where = city ? ` in ${city}, ${state}` : state ? ` in ${state}` : ' (all states)';
+  log(`${dryRun ? '[DRY RUN] ' : ''}${channel} step ${step}${where}: ${rows.length} to send (${remaining} left today)`);
 
   let sent = 0, failed = 0;
   for (const [i, b] of rows.entries()) {

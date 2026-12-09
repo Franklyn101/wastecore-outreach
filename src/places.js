@@ -3,6 +3,7 @@
 const { upsertBusiness } = require('./db');
 const { normalizeNG, isMobileNG } = require('./phone');
 const CATEGORIES = require('./categories');
+const { resolveLocation, cityBox } = require('./locations');
 
 const ENDPOINT = 'https://places.googleapis.com/v1/places:searchText';
 const FIELDS = [
@@ -11,20 +12,13 @@ const FIELDS = [
   'nextPageToken',
 ].join(',');
 
-// Rough box around Yenagoa so results stay in the city.
-const YENAGOA_BOX = {
-  rectangle: {
-    low: { latitude: 4.86, longitude: 6.18 },
-    high: { latitude: 5.05, longitude: 6.40 },
-  },
-};
-
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function searchText(query, pageToken) {
+async function searchText(query, pageToken, box) {
   const key = process.env.GOOGLE_PLACES_API_KEY;
   if (!key) throw new Error('GOOGLE_PLACES_API_KEY is not set in .env');
-  const body = { textQuery: query, pageSize: 20, locationRestriction: YENAGOA_BOX, regionCode: 'NG' };
+  const body = { textQuery: query, pageSize: 20, regionCode: 'NG' };
+  if (box) body.locationRestriction = { rectangle: { low: { latitude: box.south, longitude: box.west }, high: { latitude: box.north, longitude: box.east } } };
   if (pageToken) body.pageToken = pageToken;
   const res = await fetch(ENDPOINT, {
     method: 'POST',
@@ -35,38 +29,41 @@ async function searchText(query, pageToken) {
   return res.json();
 }
 
-async function discover({ only } = {}) {
+async function discover({ only, state, city } = {}) {
+  const loc = resolveLocation({ state, city });
+  // Whole state = search each of its listed cities in turn
+  const cities = loc.city ? [loc.city] : loc.state.cities;
   let inserted = 0, seen = 0;
-  for (const [category, queries] of Object.entries(CATEGORIES)) {
-    if (only && !only.includes(category)) continue;
-    for (const q of queries) {
-      let pageToken, pages = 0;
-      do {
-        const data = await searchText(q, pageToken);
-        for (const p of data.places || []) {
-          if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') continue;
-          seen++;
-          const phone = normalizeNG(p.internationalPhoneNumber || p.nationalPhoneNumber);
-          const r = upsertBusiness({
-            place_id: p.id,
-            name: p.displayName?.text || 'Unknown',
-            category,
-            address: p.formattedAddress,
-            phone,
-            whatsapp: isMobileNG(phone) ? phone : null,
-            website: p.websiteUri,
-            rating: p.rating,
-          });
-          if (r.inserted) inserted++;
-        }
-        pageToken = data.nextPageToken;
-        pages++;
-        await sleep(1500);
-      } while (pageToken && pages < 3); // max 60 results per query
-      console.log(`  ${category.padEnd(15)} "${q}" done`);
+  for (const c of cities) {
+    const box = cityBox(c);
+    console.log(`  — ${c.name}, ${loc.state.name}`);
+    for (const [category, queries] of Object.entries(CATEGORIES)) {
+      if (only && !only.includes(category)) continue;
+      for (const q of queries) {
+        const text = q.replace('{place}', `${c.name}, ${loc.state.name}`);
+        let pageToken, pages = 0;
+        do {
+          const data = await searchText(text, pageToken, box);
+          for (const p of data.places || []) {
+            if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') continue;
+            seen++;
+            const phone = normalizeNG(p.internationalPhoneNumber || p.nationalPhoneNumber);
+            const r = upsertBusiness({
+              place_id: p.id, name: p.displayName?.text || 'Unknown', category,
+              address: p.formattedAddress, phone, whatsapp: isMobileNG(phone) ? phone : null,
+              website: p.websiteUri, rating: p.rating, state: loc.state.name, city: c.name,
+            });
+            if (r.inserted) inserted++;
+          }
+          pageToken = data.nextPageToken;
+          pages++;
+          await sleep(1500);
+        } while (pageToken && pages < 3);
+        console.log(`    ${category.padEnd(15)} "${text}" done`);
+      }
     }
   }
-  return { seen, inserted };
+  return { area: loc.city ? `${loc.city.name}, ${loc.state.name}` : `${loc.state.name} (${cities.length} cities)`, seen, inserted };
 }
 
 module.exports = { discover };

@@ -3,6 +3,7 @@ const express = require('express');
 const path = require('path');
 const { db, stats, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness } = require('./src/db');
 const { normalizeNG, isMobileNG } = require('./src/phone');
+const { STATES, findState } = require('./src/locations');
 
 const app = express();
 app.use(express.json());
@@ -78,10 +79,12 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('/api/stats', (req, res) => res.json(stats()));
 
 app.get('/api/businesses', (req, res) => {
-  const { q = '', category = '', status = '', has = '' } = req.query;
+  const { q = '', category = '', status = '', has = '', state = '', city = '' } = req.query;
   const where = ['1=1'], args = [];
   if (q) { where.push('(name LIKE ? OR address LIKE ? OR email LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   if (category) { where.push('category = ?'); args.push(category); }
+  if (state) { where.push('state = ?'); args.push(state); }
+  if (city) { where.push('city = ?'); args.push(city); }
   if (status === 'opted_out') where.push('opted_out = 1');
   else if (status) { where.push('status = ? AND opted_out = 0'); args.push(status); }
   if (has === 'email') where.push('email IS NOT NULL');
@@ -97,7 +100,7 @@ app.get('/api/businesses', (req, res) => {
 });
 
 app.patch('/api/businesses/:id', (req, res) => {
-  const allowed = ['status', 'notes', 'email', 'phone', 'whatsapp', 'opted_out', 'category'];
+  const allowed = ['status', 'notes', 'email', 'phone', 'whatsapp', 'opted_out', 'category', 'state', 'city'];
   const body = { ...req.body };
   if ('phone' in body) {
     const raw = body.phone;
@@ -127,6 +130,7 @@ app.post('/api/businesses', (req, res) => {
   const r = upsertBusiness({
     name, category: b.category || 'small_business', phone, whatsapp: isMobileNG(phone) ? phone : null,
     email, address: String(b.address || '').trim() || null, website: String(b.website || '').trim() || null,
+    state: findState(b.state)?.name || null, city: String(b.city || '').trim() || null,
   });
   if (b.notes) db.prepare("UPDATE businesses SET notes = TRIM(IFNULL(notes,'') || ' ' || ?) WHERE id = ?").run(String(b.notes), r.id);
   const today = db.prepare("SELECT COUNT(*) n FROM businesses WHERE date(created_at) = date('now')").get().n;
@@ -134,9 +138,15 @@ app.post('/api/businesses', (req, res) => {
 });
 
 app.post('/api/import', express.text({ type: '*/*', limit: '5mb' }), (req, res) => {
-  try { res.json(require('./src/csv').importCsvText(String(req.body || ''))); }
+  try { res.json(require('./src/csv').importCsvText(String(req.body || ''), { state: findState(req.query.state)?.name, city: req.query.city || null })); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
+
+app.get('/api/locations', (req, res) => res.json({
+  default: findState(process.env.DEFAULT_STATE || 'Bayelsa')?.name,
+  states: STATES.map(s => ({ name: s.name, cities: s.cities.map(c => c.name) })),
+  have: db.prepare('SELECT state, city, COUNT(*) n FROM businesses GROUP BY state, city ORDER BY state, city').all(),
+}));
 
 app.get('/api/sources', (req, res) => res.json({ google: !!process.env.GOOGLE_PLACES_API_KEY, osm: true }));
 
@@ -162,12 +172,13 @@ app.post('/api/jobs/:name', (req, res) => {
   const { name } = req.params;
   const b = req.body || {};
   const fns = {
-    discover: () => require('./src/places').discover({ only: b.only?.length ? b.only : undefined }),
-    osm: () => require('./src/osm').discoverOSM({ only: b.only?.length ? b.only : undefined }),
+    discover: () => require('./src/places').discover({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city }),
+    osm: () => require('./src/osm').discoverOSM({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city }),
     enrich: () => require('./src/enrich').enrichAll({ limit: Number(b.limit) || 500 }),
     send: log => require('./src/campaign').run({
       channel: b.channel, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,
-      categories: b.only?.length ? b.only : undefined, dryRun: b.live !== true, log,
+      categories: b.only?.length ? b.only : undefined, state: b.state || undefined, city: b.city || undefined,
+      dryRun: b.live !== true, log,
     }),
   };
   if (!fns[name]) return res.status(404).json({ error: 'unknown job' });

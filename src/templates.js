@@ -1,33 +1,35 @@
 // Message copy for the Monthly Business Plan offer.
-// Placeholders: {{name}} business name, {{contact_phone}}, {{website}}, {{sender_name}}, {{plan_price}}
+// Placeholders: {{name}} business name, {{city}} the business's city (or state), {{contact_phone}}, {{website}}, {{sender_name}}, {{plan_price}}
 // Each category can override the "hook" line; everything else is shared.
 
 const HOOKS = {
   hotel: 'Guests notice overflowing bins before they notice anything else. We keep your hotel clean with scheduled pickups.',
   restaurant: 'Food waste left overnight brings smell, flies and inspectors. We collect on a fixed schedule so your kitchen stays clean.',
   event_centre: 'After every event comes the clean-up. We clear your event waste quickly, so the hall is ready for the next booking.',
-  government: 'We help public offices in Yenagoa keep their premises clean with reliable, documented waste collection.',
-  school: 'A clean campus is a healthy campus. We provide scheduled waste collection for schools across Yenagoa.',
+  government: 'We help public offices in {{city}} keep their premises clean with reliable, documented waste collection.',
+  school: 'A clean campus is a healthy campus. We provide scheduled waste collection for schools across {{city}}.',
   health: 'Clinics and pharmacies need dependable general-waste collection. We pick up on schedule, every time.',
   office: 'Keep your office and compound clean without chasing anyone — we come on a fixed schedule.',
   retail: 'Shops and supermarkets produce waste every day. We take it away on a fixed schedule so your store stays presentable.',
   small_business: 'Small business, big impression. We handle your waste so you can focus on your customers.',
   religious: 'We help churches and mosques keep their grounds clean after every service.',
   estate: 'We provide scheduled waste collection for estates and apartment blocks — no more piles at the gate.',
-  default: 'We provide reliable, scheduled waste collection for businesses across Yenagoa.',
+  default: 'We provide reliable, scheduled waste collection for businesses across {{city}}.',
 };
 
 const fill = (s, v) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? '');
 
 function vars(business) {
-  return {
+  const v = {
     name: business.name,
+    city: business.city || business.state || 'your area',
     contact_phone: process.env.CONTACT_PHONE || '',
     website: process.env.WEBSITE || 'wastecore.com.ng',
     sender_name: process.env.SENDER_NAME || 'WasteCore',
     plan_price: process.env.PLAN_PRICE || '',
-    hook: HOOKS[business.category] || HOOKS.default,
   };
+  v.hook = fill(HOOKS[business.category] || HOOKS.default, v);
+  return v;
 }
 
 function email(business, { step = 1, unsubUrl, clickUrl, pixelUrl }) {
@@ -54,7 +56,7 @@ Best regards,
 {{sender_name}}
 WasteCore — {{website}}` : `Hello {{name}} team,
 
-Following up on my last message about WasteCore's Monthly Business Plan for waste collection in Yenagoa.
+Following up on my last message about WasteCore's Monthly Business Plan for waste collection in {{city}}.
 
 If waste pickup is something you'd like sorted, reply "yes" and we'll arrange a free site visit at a time that suits you.
 
@@ -81,7 +83,7 @@ function sms(business, { clickUrl } = {}) {
   const v = vars(business);
   // A tracked short link is the only way to know an SMS got attention (SMS has no "opened" signal).
   const link = clickUrl ? ` Plans: ${clickUrl}` : '';
-  return fill('Hello {{name}}, WasteCore offers monthly waste pickup for Yenagoa businesses.' + link + ' Call/WhatsApp {{contact_phone}}. Reply STOP to opt out', v).slice(0, 300);
+  return fill('Hello {{name}}, WasteCore offers monthly waste pickup for businesses in {{city}}.' + link + ' Call/WhatsApp {{contact_phone}}. Reply STOP to opt out', v).slice(0, 300);
 }
 
 // WhatsApp Cloud API requires a template pre-approved by Meta.

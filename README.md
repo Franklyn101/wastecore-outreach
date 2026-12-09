@@ -1,6 +1,17 @@
 # WasteCore Outreach
 
-Finds businesses in Yenagoa (hotels, restaurants, event centres, government offices, schools, shops, churches, estates and more), finds their email addresses, and contacts them about the **WasteCore Monthly Business Plan** by email, WhatsApp and SMS. It has a dashboard for tracking replies.
+Finds businesses in **any Nigerian state** (hotels, restaurants, event centres, government offices, schools, shops, churches, estates and more), finds their contacts, and messages them about the **WasteCore Monthly Business Plan** by email, SMS and (later) WhatsApp. It has a dashboard for tracking replies.
+
+## Choosing a state
+
+Under **1 · Find businesses**, pick a **state** (all 36 states and the FCT), then a **city**, or choose **Whole state**.
+- **City:** searches a circle around that city. Lagos and Abuja are split into areas (Ikeja, Lekki, VI, Gwarinpa…).
+- **Whole state:** searches the state's official boundary, one category at a time, which takes a few minutes for big states.
+- To add towns that aren't listed, edit `src/locations.js` (name, latitude, longitude, radius in km).
+
+Every business is saved with its state and city. The table's area filter and the **Send** area picker show only places you have leads in, so you can message one city or state at a time. Messages mention each business's own city. Only message places WasteCore actually serves.
+
+On the command line: `node cli.js discover --state Lagos --city Ikeja`, `node cli.js send --channel email --state Rivers`, and `node cli.js states` to list them all.
 
 ## Setup
 

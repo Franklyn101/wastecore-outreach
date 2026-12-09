@@ -21,12 +21,13 @@ function parseCsv(text) {
   return rows.filter(r => r.some(x => x.trim()));
 }
 
-// Columns (header row, any order): name, category, phone, email, website, address
+// Columns (header row, any order): name, category, phone, email, website, address, state, city
+const { findState } = require('./locations');
 function importCsv(file) {
   return importCsvText(fs.readFileSync(file, 'utf8'));
 }
 
-function importCsvText(text) {
+function importCsvText(text, defaults = {}) {
   const [header, ...rows] = parseCsv(text.replace(/^\uFEFF/, ''));
   if (!header) throw new Error('CSV is empty');
   const idx = Object.fromEntries(header.map((h, i) => [h.trim().toLowerCase(), i]));
@@ -39,6 +40,8 @@ function importCsvText(text) {
       name: get('name'), category: get('category') || 'small_business', phone,
       whatsapp: isMobileNG(phone) ? phone : null, email: get('email')?.toLowerCase(),
       website: get('website'), address: get('address'),
+      state: findState(get('state'))?.name || defaults.state || null,
+      city: get('city') || defaults.city || null,
     });
     if (res.inserted) inserted++;
   }
@@ -46,9 +49,9 @@ function importCsvText(text) {
 }
 
 function exportCsv() {
-  const cols = ['id', 'name', 'category', 'phone', 'whatsapp', 'email', 'website', 'address', 'rating', 'status', 'opted_out', 'notes'];
+  const cols = ['id', 'name', 'category', 'state', 'city', 'phone', 'whatsapp', 'email', 'website', 'address', 'rating', 'status', 'opted_out', 'notes'];
   const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-  const rows = db.prepare(`SELECT ${cols.join(',')} FROM businesses ORDER BY category, name`).all();
+  const rows = db.prepare(`SELECT ${cols.join(',')} FROM businesses ORDER BY state, city, category, name`).all();
   return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
 }
 

@@ -1,11 +1,9 @@
-// Finds Yenagoa businesses from OpenStreetMap via the free Overpass API.
+// Finds businesses anywhere in Nigeria from OpenStreetMap via the free Overpass API.
 // No API key, no account, no card. Coverage is thinner than Google, so combine
 // with your own CSV imports for best results.
 const { upsertBusiness } = require('./db');
 const { normalizeNG, isMobileNG } = require('./phone');
-
-// south, west, north, east — same box as the Google search
-const BBOX = '4.86,6.18,5.05,6.40';
+const { resolveLocation } = require('./locations');
 const SERVERS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
@@ -27,12 +25,15 @@ const MAP = {
   estate: [['building', 'apartments|residential'], ['landuse', 'residential']],
 };
 
-function buildQuery(categories) {
+// scope: { city } → circle around the city centre; otherwise the whole state's official boundary
+function buildQuery(categories, { state, city }) {
+  const where = city ? `(around:${city.r * 1000},${city.lat},${city.lon})` : '(area.s)';
   const parts = [];
   for (const cat of categories) {
-    for (const [k, v] of MAP[cat] || []) parts.push(`nwr["name"]["${k}"~"^(${v})$"](${BBOX});`);
+    for (const [k, v] of MAP[cat] || []) parts.push(`nwr["name"]["${k}"~"^(${v})$"]${where};`);
   }
-  return `[out:json][timeout:120];(${parts.join('')});out center tags;`;
+  const areaLine = city ? '' : `area["ISO3166-2"="${state.iso}"]->.s;`;
+  return `[out:json][timeout:180];${areaLine}(${parts.join('')});out center tags;`;
 }
 
 function categorize(tags) {
@@ -42,8 +43,8 @@ function categorize(tags) {
   return 'small_business';
 }
 
-function address(t) {
-  const parts = [t['addr:housenumber'], t['addr:street'], t['addr:suburb'] || t['addr:neighbourhood'], t['addr:city'] || 'Yenagoa'];
+function address(t, fallbackCity) {
+  const parts = [t['addr:housenumber'], t['addr:street'], t['addr:suburb'] || t['addr:neighbourhood'], t['addr:city'] || fallbackCity];
   return t['addr:full'] || parts.filter(Boolean).join(', ');
 }
 
@@ -54,7 +55,7 @@ function firstPhone(t) {
   return null;
 }
 
-function toBusiness(el) {
+function toBusiness(el, loc = {}) {
   const t = el.tags || {};
   const phone = firstPhone(t);
   const email = (t.email || t['contact:email'] || '').split(/[;,\s]/)[0].toLowerCase() || null;
@@ -62,7 +63,9 @@ function toBusiness(el) {
     place_id: `osm:${el.type}/${el.id}`,
     name: t.name,
     category: categorize(t),
-    address: address(t),
+    address: address(t, loc.city),
+    state: loc.state || null,
+    city: loc.city || t['addr:city'] || null,
     phone,
     whatsapp: isMobileNG(phone) ? phone : null,
     website: t.website || t['contact:website'] || t.url || null,
@@ -91,21 +94,41 @@ async function fetchOverpass(query) {
   throw new Error('All OpenStreetMap servers failed: ' + lastErr?.message);
 }
 
-async function discoverOSM({ only } = {}) {
+async function discoverOSM({ only, state, city } = {}) {
+  const loc = resolveLocation({ state, city });
   const cats = only?.length ? only : Object.keys(MAP);
-  console.log(`  Searching OpenStreetMap for: ${cats.join(', ')}`);
-  const data = await fetchOverpass(buildQuery(cats));
-  let inserted = 0, withPhone = 0, withEmail = 0;
-  for (const el of data.elements || []) {
-    if (!el.tags?.name) continue;
-    const b = toBusiness(el);
-    if (only?.length && !only.includes(b.category)) continue;
-    const r = upsertBusiness(b);
-    if (r.inserted) inserted++;
-    if (b.phone) withPhone++;
-    if (b.email) withEmail++;
+  const where = loc.city ? `${loc.city.name}, ${loc.state.name}` : `all of ${loc.state.name} State`;
+  console.log(`  Searching OpenStreetMap in ${where}`);
+  // A whole state can be large: one category per request so nothing times out.
+  const batches = loc.city ? [cats] : cats.map(c => [c]);
+  let found = 0, inserted = 0, withPhone = 0, withEmail = 0;
+  for (const batch of batches) {
+    const data = await fetchOverpass(buildQuery(batch, loc));
+    let n = 0;
+    for (const el of data.elements || []) {
+      if (!el.tags?.name) continue;
+      const b = toBusiness(el, { state: loc.state.name, city: loc.city?.name });
+      if (only?.length && !only.includes(b.category)) continue;
+      const r = upsertBusiness(b);
+      found++; n++;
+      if (r.inserted) inserted++;
+      if (b.phone) withPhone++;
+      if (b.email) withEmail++;
+    }
+    if (batches.length > 1) {
+      console.log(`  ${batch[0].padEnd(15)} ${n} found`);
+      await new Promise(r => setTimeout(r, 2000)); // be polite to the free servers
+    }
   }
-  return { found: (data.elements || []).length, inserted, with_phone: withPhone, with_email: withEmail };
+  // If the state boundary lookup returned nothing, search each listed city instead.
+  if (!loc.city && found === 0) {
+    console.log('  State boundary returned nothing — searching its main cities instead');
+    for (const c of loc.state.cities) {
+      const r = await discoverOSM({ only, state: loc.state.name, city: c.name });
+      found += r.found; inserted += r.inserted; withPhone += r.with_phone; withEmail += r.with_email;
+    }
+  }
+  return { area: where, found, inserted, with_phone: withPhone, with_email: withEmail };
 }
 
 module.exports = { discoverOSM, toBusiness, buildQuery, categorize };
