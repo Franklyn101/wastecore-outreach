@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1f7a3f">
+<title>Quick add · WasteCore</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:#f6f7f8; color:#1b1f22 }
+  header { background:#1f7a3f; color:#fff; padding:14px 18px; display:flex; align-items:center }
+  header h1 { font-size:18px; margin:0 } header a { margin-left:auto; color:#fff; font-size:14px }
+  form { padding:16px; max-width:520px; margin:auto }
+  label { display:block; font-size:13px; color:#555; margin:12px 0 4px }
+  input, select, textarea { width:100%; font:inherit; padding:12px; border:1px solid #d6dadd; border-radius:10px; background:#fff }
+  .cats { display:flex; flex-wrap:wrap; gap:6px }
+  .cats button { background:#fff; color:#1b1f22; border:1px solid #d6dadd; padding:8px 12px; border-radius:20px; font-size:14px }
+  .cats button.on { background:#1f7a3f; color:#fff; border-color:#1f7a3f }
+  .save { width:100%; margin-top:18px; padding:15px; font:inherit; font-weight:700; background:#1f7a3f; color:#fff; border:0; border-radius:12px }
+  .msg { text-align:center; margin-top:12px; min-height:22px; font-weight:600 }
+  .ok { color:#1f7a3f } .err { color:#b42318 }
+</style>
+</head>
+<body>
+<header><h1>＋ Quick add</h1><a href="/">Dashboard</a></header>
+<form id="f" autocomplete="off">
+  <label>Business name *</label>
+  <input name="name" required placeholder="e.g. Royal Gate Hotel">
+
+  <label>Type</label>
+  <div class="cats" id="cats"></div>
+  <input type="hidden" name="category" value="small_business">
+
+  <label>Phone (from signboard)</label>
+  <input name="phone" type="tel" inputmode="tel" placeholder="0803 123 4567">
+
+  <label>Email</label>
+  <input name="email" type="email" inputmode="email" placeholder="optional">
+
+  <label>Location / street</label>
+  <input name="address" placeholder="e.g. Mbiama-Yenagoa Rd, Kpansia">
+
+  <label>Notes</label>
+  <input name="notes" placeholder="e.g. spoke to manager, big bins outside">
+
+  <button class="save" type="submit">Save business</button>
+  <div class="msg" id="msg"></div>
+</form>
+<script>
+const CATS = { hotel:'Hotel', restaurant:'Restaurant / bar', event_centre:'Event centre', government:'Government', school:'School',
+  health:'Hospital / clinic', office:'Office / bank', retail:'Shop / supermarket', small_business:'Small business',
+  religious:'Church / mosque', estate:'Estate / apartments' };
+const f = document.getElementById('f'), msg = document.getElementById('msg');
+document.getElementById('cats').innerHTML = Object.entries(CATS)
+  .map(([k, v]) => `<button type="button" data-k="${k}" class="${k === 'small_business' ? 'on' : ''}">${v}</button>`).join('');
+document.getElementById('cats').onclick = e => {
+  const k = e.target.dataset.k; if (!k) return;
+  f.category.value = k;
+  document.querySelectorAll('#cats button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+};
+// Remember the last street so a row of shops is quick to enter
+try { f.address.value = localStorage.getItem('wc_last_address') || ''; } catch {}
+
+f.onsubmit = async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(f));
+  msg.className = 'msg'; msg.textContent = 'Saving…';
+  try {
+    const r = await fetch('/api/businesses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not save');
+    try { localStorage.setItem('wc_last_address', body.address || ''); } catch {}
+    msg.className = 'msg ok';
+    msg.textContent = `${d.inserted ? 'Saved' : 'Updated existing'} ✓  ·  ${d.added_today} added today`;
+    ['name', 'phone', 'email', 'notes'].forEach(k => f[k].value = '');
+    f.name.focus();
+  } catch (err) { msg.className = 'msg err'; msg.textContent = err.message; }
+};
+</script>
+</body>
+</html>

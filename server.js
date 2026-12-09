@@ -1,8 +1,8 @@
 require('dotenv').config({ quiet: true });
 const express = require('express');
 const path = require('path');
-const { db, stats, optOut, trackOpen, trackClick, trackProviderStatus } = require('./src/db');
-const { normalizeNG } = require('./src/phone');
+const { db, stats, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness } = require('./src/db');
+const { normalizeNG, isMobileNG } = require('./src/phone');
 
 const app = express();
 app.use(express.json());
@@ -86,6 +86,7 @@ app.get('/api/businesses', (req, res) => {
   else if (status) { where.push('status = ? AND opted_out = 0'); args.push(status); }
   if (has === 'email') where.push('email IS NOT NULL');
   if (has === 'whatsapp') where.push('whatsapp IS NOT NULL');
+  if (has === 'missing') where.push('phone IS NULL AND email IS NULL AND opted_out = 0');
   if (has === 'opened') where.push("EXISTS (SELECT 1 FROM messages m WHERE m.business_id = b.id AND m.opened_at IS NOT NULL)");
   if (has === 'clicked') where.push("EXISTS (SELECT 1 FROM messages m WHERE m.business_id = b.id AND m.clicked_at IS NOT NULL)");
   const rows = db.prepare(`SELECT b.* FROM businesses b WHERE ${where.join(' AND ')} ORDER BY b.id DESC LIMIT 1000`).all(...args);
@@ -96,12 +97,40 @@ app.get('/api/businesses', (req, res) => {
 });
 
 app.patch('/api/businesses/:id', (req, res) => {
-  const allowed = ['status', 'notes', 'email', 'phone', 'whatsapp', 'opted_out'];
-  const sets = Object.keys(req.body).filter(k => allowed.includes(k));
+  const allowed = ['status', 'notes', 'email', 'phone', 'whatsapp', 'opted_out', 'category'];
+  const body = { ...req.body };
+  if ('phone' in body) {
+    const raw = body.phone;
+    body.phone = normalizeNG(raw);
+    if (raw && !body.phone) return res.status(400).json({ error: 'That phone number does not look Nigerian (need 11 digits, e.g. 0803 123 4567)' });
+    if (!('whatsapp' in body)) body.whatsapp = isMobileNG(body.phone) ? body.phone : null;
+  } else if ('whatsapp' in body) body.whatsapp = normalizeNG(body.whatsapp);
+  if ('email' in body) {
+    body.email = String(body.email || '').trim().toLowerCase() || null;
+    if (body.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) return res.status(400).json({ error: 'That email address does not look right' });
+  }
+  const sets = Object.keys(body).filter(k => allowed.includes(k));
   if (!sets.length) return res.status(400).json({ error: 'nothing to update' });
-  const vals = sets.map(k => (k === 'phone' || k === 'whatsapp') ? normalizeNG(req.body[k]) : req.body[k]);
-  db.prepare(`UPDATE businesses SET ${sets.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...vals, req.params.id);
-  res.json({ ok: true });
+  db.prepare(`UPDATE businesses SET ${sets.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...sets.map(k => body[k]), req.params.id);
+  res.json({ ok: true, phone: body.phone, email: body.email });
+});
+
+// Quick add (used by /add.html on your phone)
+app.post('/api/businesses', (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Business name is required' });
+  const phone = normalizeNG(b.phone);
+  if (b.phone && !phone) return res.status(400).json({ error: 'That phone number does not look Nigerian (need 11 digits, e.g. 0803 123 4567)' });
+  const email = String(b.email || '').trim().toLowerCase() || null;
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'That email address does not look right' });
+  const r = upsertBusiness({
+    name, category: b.category || 'small_business', phone, whatsapp: isMobileNG(phone) ? phone : null,
+    email, address: String(b.address || '').trim() || null, website: String(b.website || '').trim() || null,
+  });
+  if (b.notes) db.prepare("UPDATE businesses SET notes = TRIM(IFNULL(notes,'') || ' ' || ?) WHERE id = ?").run(String(b.notes), r.id);
+  const today = db.prepare("SELECT COUNT(*) n FROM businesses WHERE date(created_at) = date('now')").get().n;
+  res.json({ ok: true, id: r.id, inserted: r.inserted, added_today: today });
 });
 
 app.post('/api/import', express.text({ type: '*/*', limit: '5mb' }), (req, res) => {
