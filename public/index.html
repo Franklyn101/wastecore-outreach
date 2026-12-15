@@ -272,7 +272,14 @@ async function importCsv(input) {
 }
 async function loadSources() {
   const s = await api('/api/sources');
-  if (!s.google) { $('gbtn').disabled = true; $('gbtn').title = 'Add GOOGLE_PLACES_API_KEY in Railway to enable'; }
+  if (!s.google) { $('gbtn').disabled = true; $('gbtn').title = 'Add GOOGLE_PLACES_API_KEY in Railway to enable'; return; }
+  $('gbtn').disabled = false;
+  const u = s.google_usage;
+  if (u?.daily_limit) {
+    $('gbtn').textContent = `Search Google Places (${u.left_today} left today)`;
+    $('gbtn').title = `${u.key_type === 'demo' ? 'Free demo key: ' : ''}${u.used_today} of ${u.daily_limit} Google requests used today. Resets daily.`;
+    if (u.left_today <= 0) $('gbtn').disabled = true;
+  }
 }
 
 async function job(name, body) {
@@ -293,7 +300,7 @@ async function poll() {
   $('log').scrollTop = 1e9;
   if (j.running) { setTimeout(poll, 1500); if (/^(osm|discover)$/.test(j.name)) loadHistory(); }
   else {
-    loadLocations(); loadStats();
+    loadLocations(); loadStats(); loadSources();
     loadHistory().then(() => {
       // After a search finishes, show what it found
       if (/^(osm|discover)$/.test(j.name || '') && LAST_RUNNING && HIST[0]?.status === 'done') openSearch(HIST[0].id); else load();

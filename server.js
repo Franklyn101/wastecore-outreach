@@ -154,7 +154,11 @@ app.get('/api/locations', (req, res) => res.json({
   have: db.prepare('SELECT state, city, COUNT(*) n FROM businesses GROUP BY state, city ORDER BY state, city').all(),
 }));
 
-app.get('/api/sources', (req, res) => res.json({ google: !!process.env.GOOGLE_PLACES_API_KEY, osm: true }));
+app.get('/api/sources', (req, res) => res.json({
+  google: !!process.env.GOOGLE_PLACES_API_KEY,
+  google_usage: process.env.GOOGLE_PLACES_API_KEY ? require('./src/places').usage() : null,
+  osm: true,
+}));
 
 app.get('/api/export.csv', (req, res) => {
   const { search, state, city } = req.query;

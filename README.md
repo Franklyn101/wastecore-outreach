@@ -46,6 +46,15 @@ The tool starts with **email and SMS** only (`CHANNELS=email,sms` in `.env`). Wh
 
 ## Accounts you need
 
+### Google Places with the free Maps Demo Key (no card)
+
+Google's **Maps Demo Key** needs no card or prepayment and includes Places API (New). It allows **100 requests a day**, and each request returns up to 20 businesses.
+1. Sign in with a personal Gmail account (Google Workspace accounts aren't eligible), go to `https://console.cloud.google.com/google/maps-hosted/tos`, and accept the terms. The key shows straight away.
+2. In Railway Variables, add `GOOGLE_PLACES_API_KEY=<the key>` and `GOOGLE_KEY_TYPE=demo`.
+3. The Google button turns on and shows how many searches are left today. A whole city takes about 40 searches. When the day's searches run out, it stops. Click it again the next day and it carries on where it stopped, skipping what it already did.
+
+Google describes the demo key as being for testing and prototyping. For heavy, ongoing use, upgrade the same key by adding billing later.
+
 ### Google Places API (finding businesses)
 1. Go to console.cloud.google.com, create a project and turn on billing. Google gives a free monthly credit, and one full Yenagoa sweep uses only a small part of it.
 2. Under **APIs & Services → Library**, enable **Places API (New)**.
