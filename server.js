@@ -74,7 +74,12 @@ app.use((req, res, next) => {
   res.set('WWW-Authenticate', 'Basic realm="WasteCore Outreach"').sendStatus(401);
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+// Don't let browsers cache the dashboard itself, so a redeploy always loads the new version.
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  },
+}));
 
 app.get('/api/stats', (req, res) => res.json(stats()));
 

@@ -104,7 +104,8 @@ async function discover({ only, state, city } = {}) {
     console.log(`  Everything for ${area} was searched recently. Pick another city, or set GOOGLE_REDO_AFTER_DAYS lower.`);
     return { area, seen, inserted, requests, skipped };
   }
-  console.log(`  ${plan.length} Google searches to do for ${area}${limit ? ` (${budget()} left today)` : ''}`);
+  const catLabel = only?.length ? only.map(c => c.replace(/_/g, ' ')).join(', ') : 'all business types';
+  console.log(`  ${plan.length} Google searches to do for ${area} (${catLabel})${limit ? `, ${budget()} left today` : ''}`);
 
   try {
     for (const { c, category, text } of plan) {

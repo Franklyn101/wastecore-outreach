@@ -98,7 +98,8 @@ async function discoverOSM({ only, state, city } = {}) {
   const loc = resolveLocation({ state, city });
   const cats = only?.length ? only : Object.keys(MAP);
   const where = loc.city ? `${loc.city.name}, ${loc.state.name}` : `all of ${loc.state.name} State`;
-  console.log(`  Searching OpenStreetMap in ${where}`);
+  const catLabel = only?.length ? only.map(c => c.replace(/_/g, ' ')).join(', ') : 'all business types';
+  console.log(`  Searching OpenStreetMap in ${where} for: ${catLabel}`);
   // A whole state can be large: one category per request so nothing times out.
   const batches = loc.city ? [cats] : cats.map(c => [c]);
   let found = 0, inserted = 0, withPhone = 0, withEmail = 0;
