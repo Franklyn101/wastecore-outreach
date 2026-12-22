@@ -115,13 +115,13 @@ app.post('/api/logout', (req, res) => { D.destroySession(parseCookies(req).sid);
 
 // ---------------- Login / signup pages (public) ----------------
 const AUTH_PAGE = mode => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${mode === 'signup' ? 'Create account' : 'Log in'} · Outreach</title>
+<title>${mode === 'signup' ? 'Create account' : 'Log in'} · Nudge</title>
 <style>body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f6f7f8;color:#1b1f22;display:flex;min-height:100vh;align-items:center;justify-content:center}
 .box{background:#fff;border:1px solid #e3e6e8;border-radius:14px;padding:28px;width:340px;max-width:92vw}
 h1{font-size:20px;margin:0 0 4px}.sub{color:#6b7378;margin:0 0 18px;font-size:14px}
 label{display:block;font-size:13px;color:#555;margin:12px 0 4px}input{width:100%;box-sizing:border-box;padding:11px;border:1px solid #d6dadd;border-radius:9px;font:inherit}
-button{width:100%;margin-top:18px;padding:12px;border:0;border-radius:10px;background:#1f7a3f;color:#fff;font:inherit;font-weight:700;cursor:pointer}
-.alt{text-align:center;margin-top:14px;font-size:14px}a{color:#1f7a3f}.err{color:#b42318;font-size:14px;margin-top:10px;min-height:18px}</style></head>
+button{width:100%;margin-top:18px;padding:12px;border:0;border-radius:10px;background:#ffc93c;color:#2b2d31;font:inherit;font-weight:700;cursor:pointer}
+.alt{text-align:center;margin-top:14px;font-size:14px}a{color:#2b2d31}.err{color:#b42318;font-size:14px;margin-top:10px;min-height:18px}</style></head>
 <body><form class="box" id="f">
 <h1>${mode === 'signup' ? 'Create your account' : 'Welcome back'}</h1>
 <p class="sub">${mode === 'signup' ? 'Start finding and emailing business leads.' : 'Log in to your outreach dashboard.'}</p>
@@ -427,4 +427,4 @@ app.get('/api/jobs', (req, res) => res.json(job.userId === req.user.id ? job : {
 app.get('/api/categories', (req, res) => res.json(Object.keys(require('./src/categories'))));
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Outreach app → http://localhost:${PORT}`));
+app.listen(PORT, () => console.log(`Nudge app → http://localhost:${PORT}`));
