@@ -6,9 +6,10 @@ const { db, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness }
 const { normalizeNG, isMobileNG } = require('./src/phone');
 const { STATES, findState, geocode } = require('./src/locations');
 
+const P = require('./src/paystack');
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json());
+app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } })); // rawBody for webhook signatures
 app.use(express.urlencoded({ extended: false }));
 
 // ---------------- Cookies & sessions ----------------
@@ -47,6 +48,16 @@ app.get('/c/:t', (req, res) => {
   try { const m = trackClick(req.params.t); if (!dest && m) dest = db.prepare('SELECT website FROM businesses b JOIN messages msg ON msg.business_id=b.id WHERE msg.track_token=?').get(req.params.t)?.website || ''; } catch (e) { console.error('click track:', e.message); }
   res.redirect(302, dest || 'https://www.google.com');
 });
+// Paystack webhook (signed; grants Pro even if the user closed the tab before the redirect)
+app.post('/webhooks/paystack', (req, res) => {
+  if (!P.validSignature(req.rawBody, req.headers['x-paystack-signature'])) return res.sendStatus(401);
+  const ev = req.body || {};
+  if (ev.event === 'charge.success' && ev.data?.reference) {
+    try { D.completePayment(ev.data.reference); } catch (e) { console.error('paystack webhook:', e.message); }
+  }
+  res.sendStatus(200);
+});
+
 app.post('/webhooks/termii', (req, res) => {
   if (process.env.TERMII_WEBHOOK_SECRET && req.query.secret !== process.env.TERMII_WEBHOOK_SECRET) return res.sendStatus(403);
   const b = req.body || {};
@@ -149,9 +160,47 @@ app.get('/api/settings/preview', (req, res) => {
 });
 
 // ---------------- Upgrade (payment comes later) ----------------
+// What the upgrade costs / whether checkout is live
+app.get('/api/plan', (req, res) => res.json({
+  quota: D.quota(req.user.id),
+  paystack: P.configured(),
+  price_ngn: Number(process.env.PRO_PRICE_NGN || 5000),
+  days: P.proDays(),
+}));
+
+// Start Paystack checkout → returns a URL to redirect the user to
+app.post('/api/pay/init', async (req, res) => {
+  if (!P.configured()) return res.status(400).json({ error: 'Payments are not set up yet. Please check back soon.' });
+  try {
+    const reference = P.newReference();
+    const base = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const tx = await P.initTransaction({
+      email: req.user.email, reference, callbackUrl: `${base}/api/pay/callback`,
+      metadata: { user_id: req.user.id, days: P.proDays() },
+    });
+    D.recordPayment(req.user.id, tx.reference || reference, P.priceKobo(), P.currency(), P.proDays());
+    res.json({ ok: true, url: tx.authorization_url });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Paystack redirects the user's browser here after paying
+app.get('/api/pay/callback', async (req, res) => {
+  const ref = String(req.query.reference || req.query.trxref || '');
+  try {
+    const tx = await P.verifyTransaction(ref);
+    const mine = D.paymentByRef(ref);
+    if (tx.status === 'success' && mine && mine.user_id === req.user.id) {
+      D.completePayment(ref);
+      return res.redirect('/?upgraded=1');
+    }
+    res.redirect('/?upgraded=0');
+  } catch (e) { res.redirect('/?upgraded=0'); }
+});
+
+// Admin: lift interest / fallback
 app.post('/api/upgrade', (req, res) => {
-  // Placeholder: records interest. Real payment (Paystack/Flutterwave) is the next step.
-  res.json({ ok: true, message: 'Thanks! Paid plans are coming soon. For now, contact the admin to lift your limits.' });
+  if (P.configured()) return res.json({ ok: true, checkout: true });
+  res.json({ ok: true, message: 'Paid plans are coming soon. For now, contact the admin to lift your limits.' });
 });
 // Admin: set a user's plan (admin account only)
 app.post('/api/admin/plan', (req, res) => {

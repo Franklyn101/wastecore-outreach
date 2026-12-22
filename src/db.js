@@ -48,8 +48,20 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   name          TEXT,
   plan          TEXT DEFAULT 'free',   -- free | pro
+  pro_until     TEXT,                  -- NULL = perpetual (admin) or not pro; else pro expires at this time
   is_admin      INTEGER DEFAULT 0,
   created_at    TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS payments (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  reference  TEXT UNIQUE,
+  amount     INTEGER,     -- in kobo
+  currency   TEXT,
+  days       INTEGER,
+  status     TEXT DEFAULT 'pending',  -- pending | success
+  created_at TEXT DEFAULT (datetime('now')),
+  paid_at    TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
   token      TEXT PRIMARY KEY,
@@ -189,9 +201,36 @@ function verifyLogin(email, password) {
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email || '').trim().toLowerCase());
   return u && checkPassword(password, u.password_hash) ? publicUser(u) : null;
 }
-const publicUser = u => u && { id: u.id, email: u.email, name: u.name, plan: u.plan, is_admin: !!u.is_admin, created_at: u.created_at };
+function isProNow(u) {
+  if (!u || u.plan !== 'pro') return false;
+  return !u.pro_until || u.pro_until > new Date().toISOString().replace('T', ' ').slice(0, 19);
+}
+const publicUser = u => u && { id: u.id, email: u.email, name: u.name, plan: u.plan, pro_until: u.pro_until, pro: isProNow(u), is_admin: !!u.is_admin, created_at: u.created_at };
 const getUser = id => publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
-const setPlan = (id, plan) => db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(plan, id);
+// Admin perpetual Pro (no expiry); set plan 'free' clears it
+const setPlan = (id, plan) => db.prepare('UPDATE users SET plan = ?, pro_until = NULL WHERE id = ?').run(plan === 'pro' ? 'pro' : 'free', id);
+
+// Grant `days` of Pro from a payment, stacking on any time left
+function grantPro(id, days) {
+  const u = db.prepare('SELECT pro_until FROM users WHERE id = ?').get(id);
+  const now = new Date();
+  const base = u?.pro_until && u.pro_until > now.toISOString().replace('T', ' ').slice(0, 19) ? new Date(u.pro_until.replace(' ', 'T') + 'Z') : now;
+  const until = new Date(base.getTime() + days * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+  db.prepare("UPDATE users SET plan = 'pro', pro_until = ? WHERE id = ?").run(until, id);
+  return until;
+}
+const recordPayment = (userId, reference, amount, currency, days) =>
+  db.prepare('INSERT INTO payments (user_id, reference, amount, currency, days) VALUES (?, ?, ?, ?, ?)').run(userId, reference, amount, currency, days);
+const paymentByRef = ref => db.prepare('SELECT * FROM payments WHERE reference = ?').get(ref);
+// Mark a payment successful and grant Pro, once (idempotent). Returns {granted, userId, until} or null.
+function completePayment(ref) {
+  const p = paymentByRef(ref);
+  if (!p) return null;
+  if (p.status === 'success') return { granted: false, userId: p.user_id };
+  db.prepare("UPDATE payments SET status = 'success', paid_at = datetime('now') WHERE id = ?").run(p.id);
+  const until = grantPro(p.user_id, p.days || 30);
+  return { granted: true, userId: p.user_id, until };
+}
 
 function createSession(userId) {
   const t = crypto.randomBytes(24).toString('base64url');
@@ -250,10 +289,10 @@ function leadCount(userId) { return db.prepare('SELECT COUNT(*) n FROM businesse
 function emailSentCount(userId) { return db.prepare("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel='email' AND status='sent'").get(userId).n; }
 function quota(userId) {
   const u = getUser(userId);
-  const pro = u?.plan === 'pro';
+  const pro = !!u?.pro;
   const leadsUsed = leadCount(userId), emailsUsed = emailSentCount(userId);
   return {
-    plan: u?.plan || 'free', pro,
+    plan: pro ? 'pro' : 'free', pro, pro_until: u?.pro_until || null,
     leads: { used: leadsUsed, limit: pro ? null : FREE_LEADS, left: pro ? null : Math.max(0, FREE_LEADS - leadsUsed) },
     emails: { used: emailsUsed, limit: pro ? null : FREE_EMAILS, left: pro ? null : Math.max(0, FREE_EMAILS - emailsUsed) },
   };
@@ -403,13 +442,14 @@ function migrateLegacy() {
   }
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('accounts_migrated', datetime('now'))").run();
 }
+ensureCols('users', [['pro_until', 'TEXT']]); // older accounts DB may predate this column
 migrateLegacy();
 db.exec("UPDATE searches SET status='failed', error='App restarted', finished_at=datetime('now') WHERE status='running'");
 
 module.exports = {
   db, token, shortToken,
   createUser, verifyLogin, getUser, setPlan, createSession, getSessionUser, destroySession, deleteUser,
-  recordSignup, signupAllowed,
+  recordSignup, signupAllowed, grantPro, recordPayment, paymentByRef, completePayment,
   getSettings, saveSettings, emailReady, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
   trackOpen, trackClick, trackProviderStatus, storageInfo,

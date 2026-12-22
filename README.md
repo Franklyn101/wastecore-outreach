@@ -8,7 +8,7 @@ A multi-user cold-email tool. Anyone can sign up, connect their own email, find 
 - **Settings** (`/settings.html`): each user adds their own **SMTP** details (Brevo, Zoho, a Gmail app password, Outlook, etc.), their sender identity, and writes their own **email + follow-up templates** with placeholders (`{{name}}`, `{{city}}`, `{{offer}}`, `{{sender_name}}`, `{{contact}}`, `{{website}}`).
 - **Free plan limits** (set by the platform owner in `.env`): `FREE_LEADS` business contacts and `FREE_EMAILS` cold emails. When a user hits a limit, finding/sending stops and they're prompted to upgrade. Pro users are unlimited.
 - **Business search is platform-wide:** the owner provides one Google Maps **Demo Key** (free, no card) plus OpenStreetMap; users consume it within their own lead quota, so they don't each need a key.
-- **Payment** isn't wired yet — the upgrade button records interest, and an admin account can lift a user's limit via `POST /api/admin/plan`. Hooking up Paystack/Flutterwave is the next step.
+- **Payment (Paystack):** set `PAYSTACK_SECRET_KEY` to turn on checkout. The Upgrade button sends the user to Paystack; on success they get `PRO_DAYS` of Pro (unlimited leads and emails), granted both on the return redirect and by a signed webhook. Set the webhook URL in the Paystack dashboard to `<PUBLIC_URL>/webhooks/paystack`. Without the key, Upgrade shows "coming soon", and an admin account can still lift a user's limit via `POST /api/admin/plan`.
 
 Emails only for now; WhatsApp/SMS DMs are a planned per-user add-on.
 

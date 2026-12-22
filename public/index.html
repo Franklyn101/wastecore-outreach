@@ -156,29 +156,45 @@ async function loadStats() {
   ].map(([l, v, sub]) => `<div class="card"><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`).join('');
 }
 
-let ME = null;
+let ME = null, PLAN = null;
 async function loadMe() {
   const d = await api('/api/me');
   ME = d;
   $('acctEmail').textContent = d.user.email;
+  try { PLAN = await api('/api/plan'); } catch {}
   renderNotice(d.quota);
 }
+const proUntilText = q => q.pro_until ? ` · until ${when(q.pro_until)}` : '';
 function renderNotice(q) {
   const parts = [];
   if (ME && !ME.emailReady) parts.push(`<div class="notice">✉️ Email isn't set up yet — <a href="/settings.html">add your email details</a> so you can send. You can still find and collect leads now.</div>`);
-  if (q && !q.pro) {
+  if (q && q.pro) {
+    parts.push(`<div class="notice go"><div class="quota"><span>⭐ <b>Pro plan</b> — unlimited leads and emails${proUntilText(q)}</span></div></div>`);
+  } else if (q) {
     const low = q.leads.left <= 10 || q.emails.left <= 5;
+    const price = PLAN?.price_ngn ? ` (₦${Number(PLAN.price_ngn).toLocaleString()}/mo)` : '';
     parts.push(`<div class="notice${low ? '' : ' go'}"><div class="quota">
       <span>Free plan · <b>${q.leads.used}/${q.leads.limit}</b> leads${q.leads.left <= 0 ? ' (full)' : ` (${q.leads.left} left)`}</span>
       <span><b>${q.emails.used}/${q.emails.limit}</b> emails sent${q.emails.left <= 0 ? ' (used up)' : ` (${q.emails.left} left)`}</span>
-      <button class="upg" onclick="upgrade()">Upgrade</button></div></div>`);
+      <button class="upg" onclick="upgrade()">Upgrade${price}</button></div></div>`);
   }
   $('notice').innerHTML = parts.join('');
 }
 async function upgrade() {
-  const d = await api('/api/upgrade', { method: 'POST', body: '{}' });
-  alert(d.message || 'Thanks!');
+  try {
+    const d = await api('/api/pay/init', { method: 'POST', body: '{}' });
+    if (d.url) { location.href = d.url; return; }       // go to Paystack checkout
+  } catch (e) {
+    if (/not set up/i.test(e.message)) { alert(e.message); return; }
+    alert('Could not start checkout: ' + e.message); return;
+  }
 }
+// Returning from Paystack
+(function () {
+  const u = new URLSearchParams(location.search).get('upgraded');
+  if (u === '1') { setTimeout(() => alert('Payment received — you are now on Pro. Thank you!'), 300); history.replaceState({}, '', '/'); }
+  else if (u === '0') { setTimeout(() => alert('Payment was not completed. If you were charged, it will apply shortly.'), 300); history.replaceState({}, '', '/'); }
+})();
 async function logout() { await api('/api/logout', { method: 'POST', body: '{}' }); location.href = '/login'; }
 
 const ICON = { email: '✉️', whatsapp: '💬', sms: '📱' };
