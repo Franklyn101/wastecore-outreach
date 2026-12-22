@@ -18,7 +18,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'");
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'");
   next();
 });
 
@@ -139,6 +139,11 @@ f.onsubmit=async e=>{e.preventDefault();err.textContent='';
  const d=await r.json().catch(()=>({}));
  if(r.ok)location.href='/';else err.textContent=d.error||'Something went wrong';};
 </script></body></html>`;
+// Public landing page for logged-out visitors; logged-in users fall through to the dashboard
+app.get('/', (req, res, next) => {
+  if (currentUser(req)) return next();
+  res.sendFile(path.join(__dirname, 'public', 'landing.html'));
+});
 app.get('/login', (req, res) => res.type('html').send(AUTH_PAGE('login')));
 app.get('/signup', (req, res) => res.type('html').send(AUTH_PAGE('signup')));
 
