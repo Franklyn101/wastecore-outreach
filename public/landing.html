@@ -11,7 +11,7 @@
 <style>
   :root{
     --ink:#2b2d31; --paper:#ffffff; --mist:#f4f4f6; --line:#d9dadc;
-    --green:#ffc93c; --green-deep:#e3ab1f; --amber:#8a6d10; --muted:#6b6e76;
+    --yellow:#ffc93c; --yellow-deep:#e3ab1f; --muted:#6b6e76;
     --maxw:1120px;
   }
   *{box-sizing:border-box}
@@ -23,8 +23,8 @@
   .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
   .btn{display:inline-flex;align-items:center;gap:8px;font-family:"Space Grotesk",sans-serif;font-weight:600;
     font-size:16px;padding:12px 20px;border-radius:9px;text-decoration:none;border:1.5px solid transparent;cursor:pointer}
-  .btn-primary{background:var(--green);color:var(--ink)}
-  .btn-primary:hover{background:var(--green-deep)}
+  .btn-primary{background:var(--yellow);color:var(--ink)}
+  .btn-primary:hover{background:var(--yellow-deep)}
   .btn-ghost{color:var(--ink);border-color:var(--line);background:#fff}
   .btn-ghost:hover{border-color:var(--ink)}
   .ic{width:20px;height:20px;flex:none;stroke:currentColor;stroke-width:1.75;fill:none;stroke-linecap:round;stroke-linejoin:round}
@@ -33,7 +33,7 @@
   nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
   nav .wrap{display:flex;align-items:center;gap:20px;height:64px}
   .brand{display:flex;align-items:center;gap:10px;font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:19px;letter-spacing:-.02em}
-  .brand .mark{width:30px;height:30px;border-radius:8px;background:var(--green);display:grid;place-items:center;color:var(--ink)}
+  .brand .mark{width:30px;height:30px;border-radius:8px;background:var(--yellow);display:grid;place-items:center;color:var(--ink)}
   .brand .mark .ic{width:18px;height:18px;stroke-width:2}
   nav .sp{flex:1}
   nav .links{display:flex;gap:10px;align-items:center}
@@ -60,9 +60,9 @@
   .step .dot{width:40px;height:40px;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--mist);color:var(--ink)}
   .step h4{font-family:"Space Grotesk",sans-serif;font-size:16px;margin:0 0 2px;font-weight:600}
   .step p{margin:0;font-size:14px;color:var(--muted);line-height:1.45}
-  .step.track .dot{background:#fbf1df;color:var(--amber)}
+  .step.track .dot{background:var(--yellow);color:var(--ink)}
   .rail{height:14px;margin-left:33px;border-left:2px dotted var(--line)}
-  .pulse{margin-left:auto;align-self:center;font-size:12.5px;font-weight:600;color:var(--amber);display:flex;align-items:center;gap:6px}
+  .pulse{margin-left:auto;align-self:center;font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px}
   .pulse .ic{width:15px;height:15px;stroke-width:2}
 
   /* Sections */
@@ -104,7 +104,7 @@
   .plan li{display:flex;gap:10px;align-items:flex-start;padding:7px 0;font-size:15px}
   .plan li .ic{width:19px;height:19px;color:var(--ink);margin-top:2px}
   .plan .btn{width:100%;justify-content:center}
-  .plan.pro .ribbon{position:absolute;top:-11px;right:20px;background:var(--green);color:var(--ink);font-size:12.5px;
+  .plan.pro .ribbon{position:absolute;top:-11px;right:20px;background:var(--yellow);color:var(--ink);font-size:12.5px;
     font-family:"Space Grotesk",sans-serif;font-weight:600;padding:4px 11px;border-radius:999px}
 
   /* FAQ */
@@ -119,9 +119,9 @@
   /* Final CTA */
   .final{background:var(--ink);color:#fff;border-radius:20px;padding:56px 40px;text-align:center;margin:0 0 -40px;position:relative;top:40px}
   .final h2{font-size:clamp(26px,3.6vw,38px);color:#fff}
-  .final p{color:#b9c7bf;max-width:44ch;margin:14px auto 26px}
-  .final .btn-primary{background:var(--green);color:var(--ink)}
-  .final .btn-primary:hover{background:var(--green-deep)}
+  .final p{color:var(--line);max-width:44ch;margin:14px auto 26px}
+  .final .btn-primary{background:var(--yellow);color:var(--ink)}
+  .final .btn-primary:hover{background:var(--yellow-deep)}
 
   footer{padding:70px 0 34px;color:var(--muted);font-size:14px}
   footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center}
