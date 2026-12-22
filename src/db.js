@@ -289,7 +289,7 @@ function leadCount(userId) { return db.prepare('SELECT COUNT(*) n FROM businesse
 function emailSentCount(userId) { return db.prepare("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel='email' AND status='sent'").get(userId).n; }
 function quota(userId) {
   const u = getUser(userId);
-  const pro = !!u?.pro;
+  const pro = !!(u?.pro || u?.is_admin);   // admins always get unlimited searches and sending
   const leadsUsed = leadCount(userId), emailsUsed = emailSentCount(userId);
   return {
     plan: pro ? 'pro' : 'free', pro, pro_until: u?.pro_until || null,
