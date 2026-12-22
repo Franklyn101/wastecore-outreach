@@ -206,6 +206,11 @@ app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res, filePath) => { if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate'); },
 }));
 
+// Clean admin URL (admins only; everyone else goes to their dashboard)
+app.get('/admin', (req, res) => {
+  if (!req.user.is_admin) return res.redirect('/');
+  res.sendFile(path.join(__dirname, 'public', 'admin.html'));
+});
 app.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id), verify_required: verifyRequired(req.user), system_mail: M.configured() }));
 // Resend the account verification email
 app.post('/api/verify/resend', async (req, res) => {
