@@ -1,6 +1,6 @@
 // Sends cold emails in slow, capped batches so each user's sending domain stays healthy.
 // Email only, through the user's own SMTP. (WhatsApp/SMS DMs are a planned later add-on.)
-const { db, logMessage, sentToday, shortToken, getSettings, quota } = require('./db');
+const { db, logMessage, sentToday, shortToken, getSettings, getSmtpConfig, quota } = require('./db');
 const templates = require('./templates');
 const { sendEmail } = require('./senders');
 
@@ -31,7 +31,8 @@ function queue(userId, { step, categories, limit, state, city }) {
 }
 
 async function run({ userId, step = 1, limit, categories, state, city, dryRun = true, log = console.log }) {
-  const settings = getSettings(userId);
+  // Decrypted config for actually sending; templates read the same object for sender name/offer/etc.
+  const settings = dryRun ? getSettings(userId) : getSmtpConfig(userId);
   const q = quota(userId);
 
   if (!dryRun && !q.pro && q.emails.left <= 0) {

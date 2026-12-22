@@ -165,6 +165,40 @@ function checkPassword(pw, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(test, 'hex'));
 }
 
+// ---- Encryption for secrets at rest (SMTP passwords) ----
+// Key comes from SECRET_KEY env (recommended, kept outside the DB). If unset, a key is
+// generated and stored in the DB so the app still works — but set SECRET_KEY in production
+// so a leaked database file can't decrypt anyone's email password.
+function encKeys() {
+  const keys = [];
+  if (process.env.SECRET_KEY) keys.push(crypto.createHash('sha256').update(process.env.SECRET_KEY).digest());
+  let mk = db.prepare("SELECT value FROM meta WHERE key='enc_key'").get()?.value;
+  if (!mk) { mk = crypto.randomBytes(32).toString('hex'); db.prepare("INSERT OR IGNORE INTO meta (key,value) VALUES ('enc_key',?)").run(mk); }
+  keys.push(crypto.createHash('sha256').update(mk).digest());
+  if (!process.env.SECRET_KEY) console.warn('⚠ SECRET_KEY not set — SMTP passwords are encrypted with a key stored in the database. Set SECRET_KEY in the environment for real protection.');
+  return keys;
+}
+const KEYS = encKeys();
+function encryptSecret(plain) {
+  if (plain == null || plain === '') return plain;
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', KEYS[0], iv);
+  const ct = Buffer.concat([c.update(String(plain), 'utf8'), c.final()]);
+  return `enc:v1:${iv.toString('base64')}:${c.getAuthTag().toString('base64')}:${ct.toString('base64')}`;
+}
+function decryptSecret(stored) {
+  if (!stored || !String(stored).startsWith('enc:v1:')) return stored; // legacy plaintext or empty
+  const [, , ivb, tagb, ctb] = String(stored).split(':');
+  for (const key of KEYS) {
+    try {
+      const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivb, 'base64'));
+      d.setAuthTag(Buffer.from(tagb, 'base64'));
+      return Buffer.concat([d.update(Buffer.from(ctb, 'base64')), d.final()]).toString('utf8');
+    } catch { /* try next key */ }
+  }
+  return ''; // undecryptable (e.g. key changed) — treat as not set
+}
+
 const DEFAULT_SUBJECT = 'A quick note for {{name}}';
 const DEFAULT_BODY = `Hello {{name}} team,
 
@@ -264,6 +298,8 @@ function saveSettings(userId, s) {
   const cur = getSettings(userId);
   const merged = { ...cur };
   for (const f of fields) if (f in s) merged[f] = s[f];
+  // Encrypt the SMTP password before storing (unless it's already an encrypted blob carried over)
+  if (merged.smtp_pass && !String(merged.smtp_pass).startsWith('enc:v1:')) merged.smtp_pass = encryptSecret(merged.smtp_pass);
   db.prepare(`INSERT INTO user_settings (user_id, sender_name, reply_to, contact, website, offer, smtp_host, smtp_port,
       smtp_user, smtp_pass, email_from, subject_tpl, body_tpl, follow_subject_tpl, follow_body_tpl, updated_at)
     VALUES (@user_id, @sender_name, @reply_to, @contact, @website, @offer, @smtp_host, @smtp_port,
@@ -280,6 +316,11 @@ function saveSettings(userId, s) {
 function emailReady(userId) {
   const s = getSettings(userId);
   return !!(s.smtp_host && s.smtp_user && s.smtp_pass && s.email_from);
+}
+// Settings with the SMTP password decrypted — only for actually sending/verifying, never sent to the browser
+function getSmtpConfig(userId) {
+  const s = getSettings(userId);
+  return { ...s, smtp_pass: decryptSecret(s.smtp_pass) };
 }
 
 // ---------------- Quotas (free tier) ----------------
@@ -469,6 +510,10 @@ function migrateLegacy() {
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('accounts_migrated', datetime('now'))").run();
 }
 ensureCols('users', [['pro_until', 'TEXT']]); // older accounts DB may predate this column
+// Encrypt any SMTP passwords that were stored in plain text before encryption existed
+for (const r of db.prepare("SELECT user_id, smtp_pass FROM user_settings WHERE smtp_pass IS NOT NULL AND smtp_pass <> '' AND smtp_pass NOT LIKE 'enc:v1:%'").all()) {
+  db.prepare('UPDATE user_settings SET smtp_pass = ? WHERE user_id = ?').run(encryptSecret(r.smtp_pass), r.user_id);
+}
 migrateLegacy();
 db.exec("UPDATE searches SET status='failed', error='App restarted', finished_at=datetime('now') WHERE status='running'");
 
@@ -476,7 +521,7 @@ module.exports = {
   db, token, shortToken,
   createUser, verifyLogin, getUser, setPlan, createSession, getSessionUser, destroySession, deleteUser,
   recordSignup, signupAllowed, grantPro, recordPayment, paymentByRef, completePayment,
-  getSettings, saveSettings, emailReady, quota, FREE_LEADS, FREE_EMAILS,
+  getSettings, saveSettings, getSmtpConfig, emailReady, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
   trackOpen, trackClick, trackProviderStatus, storageInfo,
   adminOverview, adminUsers, adminPayments,

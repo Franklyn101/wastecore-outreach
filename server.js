@@ -12,6 +12,29 @@ app.set('trust proxy', 1);
 app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } })); // rawBody for webhook signatures
 app.use(express.urlencoded({ extended: false }));
 
+// Basic security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'");
+  next();
+});
+
+// Login brute-force throttle (in-memory): lock a target after too many failures in a window
+const FAILS = new Map();
+const WIN = 15 * 60 * 1000, BLOCK = 15 * 60 * 1000;
+function blockedSeconds(key) { const e = FAILS.get(key); return e && e.until > Date.now() ? Math.ceil((e.until - Date.now()) / 1000) : 0; }
+function noteFail(key, max) {
+  let e = FAILS.get(key);
+  if (!e || Date.now() - e.first > WIN) e = { count: 0, first: Date.now(), until: 0 };
+  e.count++; if (e.count >= max) e.until = Date.now() + BLOCK;
+  FAILS.set(key, e);
+  if (FAILS.size > 5000) for (const [k, v] of FAILS) if (v.until < Date.now() && Date.now() - v.first > WIN) FAILS.delete(k);
+}
+const clearFail = key => FAILS.delete(key);
+
 // ---------------- Cookies & sessions ----------------
 function parseCookies(req) {
   return Object.fromEntries((req.headers.cookie || '').split(';').map(c => {
@@ -79,8 +102,12 @@ app.post('/api/signup', (req, res) => {
 });
 app.post('/api/login', (req, res) => {
   const { email, password } = req.body || {};
+  const idKey = `id:${req.ip}|${String(email || '').toLowerCase()}`, ipKey = `ip:${req.ip}`;
+  const wait = Math.max(blockedSeconds(idKey), blockedSeconds(ipKey));
+  if (wait) return res.status(429).json({ error: `Too many attempts. Try again in about ${Math.ceil(wait / 60)} minute(s).` });
   const user = D.verifyLogin(email, password);
-  if (!user) return res.status(401).json({ error: 'Wrong email or password' });
+  if (!user) { noteFail(idKey, 6); noteFail(ipKey, 30); return res.status(401).json({ error: 'Wrong email or password' }); }
+  clearFail(idKey);
   setSessionCookie(req, res, D.createSession(user.id));
   res.json({ ok: true, user });
 });
@@ -151,7 +178,7 @@ app.post('/api/settings', (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/settings/test', async (req, res) => {
-  try { await require('./src/senders').verifySmtp(D.getSettings(req.user.id)); res.json({ ok: true }); }
+  try { await require('./src/senders').verifySmtp(D.getSmtpConfig(req.user.id)); res.json({ ok: true }); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.get('/api/settings/preview', (req, res) => {

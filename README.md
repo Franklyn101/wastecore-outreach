@@ -18,6 +18,14 @@ Emails only for now; WhatsApp/SMS DMs are a planned per-user add-on.
 - **Delete account:** each user can permanently delete their account and all their data from Settings.
 - **Quota-dodging:** signups are capped per network (`FREE_ACCOUNTS_PER_IP`), and the record survives account deletion so re-registering from the same network doesn't reset it. This slows casual abuse but isn't foolproof — the durable fixes are email verification and paid plans (both planned).
 
+## Security
+
+- **Passwords** are scrypt-hashed with a per-user salt.
+- **Users' SMTP passwords are encrypted at rest** (AES-256-GCM). Set `SECRET_KEY` in the environment so the key lives outside the database — then a leaked DB file can't decrypt them. The password is never sent back to the browser (shown as `••••`).
+- **Login is rate-limited** — repeated failures from the same network/account are locked out for 15 minutes.
+- **Sessions** use a random HttpOnly, SameSite=Lax, Secure cookie; data is isolated per user; admin routes are gated; basic security headers (CSP, X-Frame-Options, nosniff) are set.
+- Still recommended next: email verification + password reset (needs a system email account), and making the GitHub repo private.
+
 ## Choosing a state
 
 Under **1 · Find businesses**, pick a **state** (all 36 states and the FCT), then a **city**, or choose **Whole state**.
