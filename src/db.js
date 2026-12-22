@@ -131,6 +131,9 @@ CREATE TABLE IF NOT EXISTS search_results (
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('created_at', datetime('now'));
+-- Persists across account deletion, so deleting + re-registering can't dodge the per-IP cap
+CREATE TABLE IF NOT EXISTS signup_log (ip TEXT, at TEXT DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS idx_signup_ip ON signup_log(ip, at);
 CREATE INDEX IF NOT EXISTS idx_msg_biz ON messages(business_id, channel);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_token ON messages(track_token);
 CREATE INDEX IF NOT EXISTS idx_msg_provider ON messages(provider_id);
@@ -203,6 +206,14 @@ function getSessionUser(token) {
   return getUser(s.user_id);
 }
 const destroySession = token => token && db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+function deleteUser(id) { db.prepare('DELETE FROM users WHERE id = ?').run(id); } // cascades to leads, messages, searches, settings, sessions
+
+// ---- Anti-abuse: cap free signups per IP over a window ----
+const ACCOUNTS_PER_IP = Number(process.env.FREE_ACCOUNTS_PER_IP || 3);
+const ACCOUNT_WINDOW_DAYS = Number(process.env.FREE_ACCOUNT_WINDOW_DAYS || 30);
+const recordSignup = ip => db.prepare('INSERT INTO signup_log (ip) VALUES (?)').run(ip || 'unknown');
+const signupsFromIp = ip => db.prepare("SELECT COUNT(*) n FROM signup_log WHERE ip = ? AND at > datetime('now', ?)").get(ip || 'unknown', `-${ACCOUNT_WINDOW_DAYS} days`).n;
+function signupAllowed(ip) { return !ip || ip === 'unknown' ? true : signupsFromIp(ip) < ACCOUNTS_PER_IP; }
 
 // ---------------- Settings ----------------
 function getSettings(userId) {
@@ -233,7 +244,7 @@ function emailReady(userId) {
 }
 
 // ---------------- Quotas (free tier) ----------------
-const FREE_LEADS = Number(process.env.FREE_LEADS || 100);
+const FREE_LEADS = Number(process.env.FREE_LEADS || 50);
 const FREE_EMAILS = Number(process.env.FREE_EMAILS || 50);
 function leadCount(userId) { return db.prepare('SELECT COUNT(*) n FROM businesses WHERE user_id = ?').get(userId).n; }
 function emailSentCount(userId) { return db.prepare("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel='email' AND status='sent'").get(userId).n; }
@@ -397,7 +408,8 @@ db.exec("UPDATE searches SET status='failed', error='App restarted', finished_at
 
 module.exports = {
   db, token, shortToken,
-  createUser, verifyLogin, getUser, setPlan, createSession, getSessionUser, destroySession,
+  createUser, verifyLogin, getUser, setPlan, createSession, getSessionUser, destroySession, deleteUser,
+  recordSignup, signupAllowed,
   getSettings, saveSettings, emailReady, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
   trackOpen, trackClick, trackProviderStatus, storageInfo,

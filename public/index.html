@@ -72,6 +72,10 @@
     <div class="panel">
       <h3>1 · Find businesses</h3>
       <div class="row">
+        <input id="lplace" placeholder="Search any location — e.g. Accra, Ghana" style="flex:1;min-width:220px" oninput="placeMode()">
+      </div>
+      <div class="row" id="ngRow">
+        <small style="color:var(--mut)">or pick in Nigeria:</small>
         <select id="lstate" onchange="fillCities()"></select>
         <select id="lcity"></select>
       </div>
@@ -304,7 +308,7 @@ async function saveContact(id, field, input) {
 async function importCsv(input) {
   const f = input.files[0]; if (!f) return;
   try {
-    const { state, city } = findLoc();
+    const state = $('lstate').value, city = $('lcity').value;
     const r = await api('/api/import?' + new URLSearchParams({ state, city: city || '', file: f.name }), { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await f.text() });
     alert(`Imported ${r.rows} rows, ${r.inserted} new businesses. Rows without a state were put in ${state}${city ? ', ' + city : ''}.`); loadLocations(); loadStats(); loadHistory().then(() => openSearch(r.search_id));
   } catch (e) { alert('Import failed: ' + e.message); }
@@ -380,10 +384,14 @@ function fillCities(keep) {
   else if (st?.cities.length) $('lcity').value = st.cities[0];
 }
 function findLoc() {
+  const place = $('lplace').value.trim();
+  if (place) return { place };
   const loc = { state: $('lstate').value, city: $('lcity').value };
   try { localStorage.setItem('wc_loc', JSON.stringify(loc)); } catch {}
   return loc;
 }
+// Dim the Nigeria picker when a free-text location is typed
+function placeMode() { $('ngRow').style.opacity = $('lplace').value.trim() ? 0.4 : 1; }
 
 (async () => {
   await loadMe();

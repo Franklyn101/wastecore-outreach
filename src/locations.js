@@ -80,4 +80,30 @@ function resolveLocation({ state, city } = {}) {
   return { state: s, city: c };
 }
 
-module.exports = { STATES, findState, findCity, cityBox, resolveLocation };
+// ---- Geocode any place in the world (free, no key) via OpenStreetMap Nominatim ----
+const geoCache = new Map();
+async function geocode(query) {
+  const q = String(query || '').trim();
+  if (!q) return null;
+  if (geoCache.has(q.toLowerCase())) return geoCache.get(q.toLowerCase());
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(q)}`;
+  const res = await fetch(url, { headers: { 'User-Agent': 'OutreachTool/1.0 (contact via app)' }, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`Geocoder error ${res.status}`);
+  const arr = await res.json();
+  if (!arr.length) { geoCache.set(q.toLowerCase(), null); return null; }
+  const r = arr[0];
+  const bb = r.boundingbox.map(Number); // [south, north, west, east]
+  const country = r.address?.country || (r.display_name || '').split(',').pop().trim();
+  const result = {
+    name: (r.display_name || q).split(',')[0].trim(),
+    display: r.display_name || q,
+    lat: Number(r.lat), lon: Number(r.lon),
+    box: { south: bb[0], north: bb[1], west: bb[2], east: bb[3] },
+    cc: (r.address?.country_code || '').toUpperCase() || null,
+    country,
+  };
+  geoCache.set(q.toLowerCase(), result);
+  return result;
+}
+
+module.exports = { STATES, findState, findCity, cityBox, resolveLocation, geocode };

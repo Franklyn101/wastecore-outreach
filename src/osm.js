@@ -2,7 +2,7 @@
 // No API key, no account, no card. Coverage is thinner than Google, so combine
 // with your own CSV imports for best results.
 const { upsertBusiness } = require('./db');
-const { normalizeNG, isMobileNG } = require('./phone');
+const { normalizeNG, isMobileNG, cleanPhone } = require('./phone');
 const { resolveLocation } = require('./locations');
 const SERVERS = [
   'https://overpass-api.de/api/interpreter',
@@ -36,6 +36,14 @@ function buildQuery(categories, { state, city }) {
   return `[out:json][timeout:180];${areaLine}(${parts.join('')});out center tags;`;
 }
 
+// Worldwide: search inside a geocoded bounding box
+function buildQueryBox(categories, box) {
+  const where = `(${box.south},${box.west},${box.north},${box.east})`;
+  const parts = [];
+  for (const cat of categories) for (const [k, v] of MAP[cat] || []) parts.push(`nwr["name"]["${k}"~"^(${v})$"]${where};`);
+  return `[out:json][timeout:120];(${parts.join('')});out center tags;`;
+}
+
 function categorize(tags) {
   for (const [cat, rules] of Object.entries(MAP)) {
     for (const [k, v] of rules) if (tags[k] && new RegExp(`^(${v})$`).test(tags[k])) return cat;
@@ -48,16 +56,17 @@ function address(t, fallbackCity) {
   return t['addr:full'] || parts.filter(Boolean).join(', ');
 }
 
-function firstPhone(t) {
+function firstPhone(t, intl) {
   const raw = t.phone || t['contact:phone'] || t['contact:mobile'] || t.mobile || t['contact:whatsapp'] || '';
-  // OSM can hold several numbers separated by ; or ,
-  for (const p of raw.split(/[;,/]/)) { const n = normalizeNG(p); if (n) return n; }
+  if (intl) return cleanPhone(raw);
+  for (const p of raw.split(/[;,/]/)) { const n = normalizeNG(p); if (n) return n; }  // Nigeria: normalise to +234
   return null;
 }
 
 function toBusiness(el, loc = {}) {
   const t = el.tags || {};
-  const phone = firstPhone(t);
+  const intl = loc.cc && loc.cc !== 'NG';
+  const phone = firstPhone(t, intl);
   const email = (t.email || t['contact:email'] || '').split(/[;,\s]/)[0].toLowerCase() || null;
   return {
     place_id: `osm:${el.type}/${el.id}`,
@@ -67,7 +76,7 @@ function toBusiness(el, loc = {}) {
     state: loc.state || null,
     city: loc.city || t['addr:city'] || null,
     phone,
-    whatsapp: isMobileNG(phone) ? phone : null,
+    whatsapp: !intl && isMobileNG(phone) ? phone : null,
     website: t.website || t['contact:website'] || t.url || null,
     email: email && email.includes('@') ? email : null,
     rating: null,
@@ -94,7 +103,25 @@ async function fetchOverpass(query) {
   throw new Error('All OpenStreetMap servers failed: ' + lastErr?.message);
 }
 
-async function discoverOSM({ only, state, city, userId, searchId, maxNew = Infinity } = {}) {
+async function discoverOSM({ only, state, city, userId, searchId, maxNew = Infinity, box, storeState, storeCity, cc } = {}) {
+  // Worldwide path: a geocoded bounding box (any country)
+  if (box) {
+    const cats = only?.length ? only : Object.keys(MAP);
+    const catLabel = only?.length ? only.map(c => c.replace(/_/g, ' ')).join(', ') : 'all business types';
+    console.log(`  Searching OpenStreetMap in ${storeCity || 'that area'}${storeState ? ', ' + storeState : ''} for: ${catLabel}`);
+    const data = await fetchOverpass(buildQueryBox(cats, box));
+    let found = 0, inserted = 0, withPhone = 0, withEmail = 0, quotaReached = false;
+    for (const el of data.elements || []) {
+      if (!el.tags?.name) continue;
+      const b = toBusiness(el, { state: storeState, city: storeCity, cc });
+      if (only?.length && !only.includes(b.category)) continue;
+      if (inserted >= maxNew) { quotaReached = true; break; }
+      const r = upsertBusiness(b, userId, searchId);
+      found++; if (r.inserted) inserted++; if (b.phone) withPhone++; if (b.email) withEmail++;
+    }
+    if (quotaReached) console.log('  Reached your free lead limit — upgrade to keep adding more.');
+    return { area: [storeCity, storeState].filter(Boolean).join(', '), found, inserted, with_phone: withPhone, with_email: withEmail, quota_reached: quotaReached };
+  }
   const loc = resolveLocation({ state, city });
   const cats = only?.length ? only : Object.keys(MAP);
   const where = loc.city ? `${loc.city.name}, ${loc.state.name}` : `all of ${loc.state.name} State`;

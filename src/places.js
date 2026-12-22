@@ -1,7 +1,7 @@
 // Finds businesses with the Google Places API (New) — Text Search.
 // Docs: https://developers.google.com/maps/documentation/places/web-service/text-search
 const { upsertBusiness, db } = require('./db');
-const { normalizeNG, isMobileNG } = require('./phone');
+const { normalizeNG, isMobileNG, cleanPhone } = require('./phone');
 const CATEGORIES = require('./categories');
 const { resolveLocation, cityBox } = require('./locations');
 
@@ -46,10 +46,11 @@ const isDone = (userId, text) => !!db.prepare(`SELECT 1 FROM google_done2 WHERE 
 const markDone = (userId, text, found) => db.prepare(`INSERT INTO google_done2 (user_id, text, found) VALUES (?, ?, ?)
   ON CONFLICT(user_id, text) DO UPDATE SET found = excluded.found, done_at = datetime('now')`).run(userId, text, found);
 
-async function searchText(query, pageToken, box) {
+async function searchText(query, pageToken, box, regionCode = 'NG') {
   const key = process.env.GOOGLE_PLACES_API_KEY;
   if (!key) throw new Error('GOOGLE_PLACES_API_KEY is not set in .env');
-  const body = { textQuery: query, pageSize: 20, regionCode: 'NG' };
+  const body = { textQuery: query, pageSize: 20 };
+  if (regionCode) body.regionCode = regionCode;
   if (box) body.locationRestriction = { rectangle: { low: { latitude: box.south, longitude: box.west }, high: { latitude: box.north, longitude: box.east } } };
   if (pageToken) body.pageToken = pageToken;
   const res = await fetch(ENDPOINT, {
@@ -65,12 +66,50 @@ async function searchText(query, pageToken, box) {
   if (fields === FULL_FIELDS && res.status === 400 && /field|mask|permission/i.test(text)) {
     console.log('  ⚠ Google refused phone/website fields for this key — continuing with names and addresses only');
     fields = BASIC_FIELDS;
-    return searchText(query, pageToken, box);
+    return searchText(query, pageToken, box, regionCode);
   }
   throw new Error(`Places API ${res.status}: ${text.slice(0, 300)}`);
 }
 
-async function discover({ only, state, city, userId, searchId, maxNew = Infinity } = {}) {
+async function discover({ only, state, city, userId, searchId, maxNew = Infinity, box, placeLabel, storeState, cc } = {}) {
+  // Worldwide path: a geocoded place (any country)
+  if (box) {
+    const area = placeLabel || 'that area';
+    const limit = dailyLimit();
+    const maxRun = Number(process.env.GOOGLE_MAX_REQUESTS_PER_RUN || 300);
+    const cats = Object.entries(CATEGORIES).filter(([c]) => !only || only.includes(c));
+    let requests = 0, inserted = 0, seen = 0, withPhone = 0, quotaReached = false;
+    const budget = () => Math.min(maxRun - requests, limit ? limit - usedToday() : Infinity);
+    const catLabel = only?.length ? only.map(c => c.replace(/_/g, ' ')).join(', ') : 'all business types';
+    console.log(`  ${cats.length} Google searches for ${area} (${catLabel})${limit ? `, ${budget()} left today` : ''}`);
+    try {
+      for (const [category, qs] of cats) {
+        if (inserted >= maxNew) { quotaReached = true; break; }
+        if (budget() <= 0) { console.log('  Google daily limit reached — run again tomorrow.'); return { area, seen, inserted, with_phone: withPhone, requests, stopped_at_limit: true }; }
+        const text = qs[0].replace('{place}', area);
+        const data = await searchText(text, null, box, cc || '');
+        requests++;
+        for (const p of data.places || []) {
+          if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') continue;
+          if (inserted >= maxNew) { quotaReached = true; break; }
+          seen++;
+          const phone = cleanPhone(p.internationalPhoneNumber || p.nationalPhoneNumber);
+          if (phone) withPhone++;
+          const r = upsertBusiness({ place_id: p.id, name: p.displayName?.text || 'Unknown', category,
+            address: p.formattedAddress, phone, whatsapp: null, website: p.websiteUri, rating: p.rating,
+            state: storeState || cc || null, city: placeLabel || null }, userId, searchId);
+          if (r.inserted) inserted++;
+        }
+        console.log(`    ${category.padEnd(15)} "${text}" → ${data.places?.length || 0}`);
+        await sleep(isDemo() ? 600 : 1200);
+      }
+    } catch (e) {
+      if (e instanceof QuotaError) { console.log('  Google daily limit reached — run again tomorrow.'); return { area, seen, inserted, with_phone: withPhone, requests, stopped_at_limit: true }; }
+      throw e;
+    }
+    if (quotaReached) console.log('  Reached your free lead limit — upgrade to keep adding more.');
+    return { area, seen, inserted, with_phone: withPhone, requests, quota_reached: quotaReached };
+  }
   const loc = resolveLocation({ state, city });
   const area = loc.city ? `${loc.city.name}, ${loc.state.name}` : loc.state.name;
   // Per-search safety cap, plus the daily cap (demo key: 100/day, shared across the platform's key)

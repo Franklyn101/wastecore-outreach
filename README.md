@@ -12,6 +12,10 @@ A multi-user cold-email tool. Anyone can sign up, connect their own email, find 
 
 Emails only for now; WhatsApp/SMS DMs are a planned per-user add-on.
 
+- **Search anywhere:** type any location (e.g. "Accra, Ghana", "Nairobi") to search worldwide — it's geocoded with OpenStreetMap, then searched. The Nigeria state/city picker stays as a shortcut.
+- **Delete account:** each user can permanently delete their account and all their data from Settings.
+- **Quota-dodging:** signups are capped per network (`FREE_ACCOUNTS_PER_IP`), and the record survives account deletion so re-registering from the same network doesn't reset it. This slows casual abuse but isn't foolproof — the durable fixes are email verification and paid plans (both planned).
+
 ## Choosing a state
 
 Under **1 · Find businesses**, pick a **state** (all 36 states and the FCT), then a **city**, or choose **Whole state**.

@@ -4,7 +4,7 @@ const path = require('path');
 const D = require('./src/db');
 const { db, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness } = D;
 const { normalizeNG, isMobileNG } = require('./src/phone');
-const { STATES, findState } = require('./src/locations');
+const { STATES, findState, geocode } = require('./src/locations');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -57,8 +57,11 @@ app.post('/webhooks/termii', (req, res) => {
 // ---------------- Auth API (public) ----------------
 app.post('/api/signup', (req, res) => {
   try {
+    const ip = req.ip;
+    if (!D.signupAllowed(ip)) return res.status(429).json({ error: 'Too many accounts have been created from this network. Please upgrade an existing account instead of making a new one.' });
     const { email, password, name } = req.body || {};
     const user = D.createUser({ email, password, name });
+    D.recordSignup(ip);
     setSessionCookie(req, res, D.createSession(user.id));
     res.json({ ok: true, user });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -115,6 +118,12 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 app.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id) }));
+// Delete my account and everything in it
+app.delete('/api/me', (req, res) => {
+  D.deleteUser(req.user.id);
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
 app.get('/api/stats', (req, res) => res.json(D.stats(req.user.id)));
 
 // ---------------- Settings ----------------
@@ -275,24 +284,36 @@ function startJob(name, userId, fn) {
     .finally(() => { console.log = origLog; job.running = false; });
   return true;
 }
-async function recorded(userId, source, b, fn) {
+async function findRun(userId, source, b, runner) {
+  // Resolve where to search: a typed place (anywhere in the world) or a Nigerian state/city preset
+  let resolved, histState, histCity;
+  if (b.place && String(b.place).trim()) {
+    const geo = await geocode(b.place);
+    if (!geo) throw new Error(`Couldn't find "${b.place}". Try "City, Country", e.g. "Accra, Ghana".`);
+    resolved = { box: geo.box, cc: geo.cc, placeLabel: geo.name, storeState: geo.country, storeCity: geo.name };
+    histState = geo.country; histCity = geo.name;
+  } else {
+    resolved = { state: b.state, city: b.city };
+    histState = findState(b.state)?.name || b.state; histCity = b.city;
+  }
+  const only = b.only?.length ? b.only : undefined;
   const ql = D.quota(userId);
   const maxNew = ql.pro ? Infinity : ql.leads.left;
-  if (maxNew <= 0) { const sid = D.startSearch(userId, { source, state: b.state, city: b.city, categories: b.only }); D.finishSearch(sid); return { quota_reached: true, inserted: 0, search_id: sid, note: 'Free lead limit reached — upgrade to find more.' }; }
-  const sid = D.startSearch(userId, { source, state: findState(b.state)?.name || b.state, city: b.city, categories: b.only });
-  try { const r = await fn(sid, maxNew); D.finishSearch(sid); return { ...r, search_id: sid }; }
+  const sid = D.startSearch(userId, { source, state: histState, city: histCity, categories: b.only });
+  if (maxNew <= 0) { D.finishSearch(sid); return { quota_reached: true, inserted: 0, search_id: sid, note: 'Free lead limit reached — upgrade to find more.' }; }
+  try { const r = await runner({ ...resolved, only, userId, searchId: sid, maxNew }); D.finishSearch(sid); return { ...r, search_id: sid }; }
   catch (e) { D.finishSearch(sid, { error: e.message }); throw e; }
 }
 app.post('/api/jobs/:name', (req, res) => {
   const { name } = req.params, b = req.body || {}, userId = req.user.id;
-  const only = b.only?.length ? b.only : undefined;
   const fns = {
-    discover: () => recorded(userId, 'google', b, (searchId, maxNew) => require('./src/places').discover({ only, state: b.state, city: b.city, userId, searchId, maxNew })),
-    osm: () => recorded(userId, 'osm', b, (searchId, maxNew) => require('./src/osm').discoverOSM({ only, state: b.state, city: b.city, userId, searchId, maxNew })),
+    discover: () => findRun(userId, 'google', b, args => require('./src/places').discover(args)),
+    osm: () => findRun(userId, 'osm', b, args => require('./src/osm').discoverOSM(args)),
     enrich: () => require('./src/enrich').enrichAll({ userId, limit: Number(b.limit) || 500 }),
     send: log => require('./src/campaign').run({
       userId, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,
-      categories: only, state: b.state || undefined, city: b.city || undefined, dryRun: b.live !== true, log,
+      categories: b.only?.length ? b.only : undefined, state: b.state || undefined, city: b.city || undefined,
+      dryRun: b.live !== true, log,
     }),
   };
   if (!fns[name]) return res.status(404).json({ error: 'unknown job' });

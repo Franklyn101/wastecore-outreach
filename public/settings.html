@@ -78,6 +78,12 @@
     <span id="saveMsg" class="msg"></span>
   </div>
   </form>
+
+  <div class="card" style="border-color:#f5b8b0">
+    <h2 style="color:var(--red)">Delete account</h2>
+    <p class="sub">Permanently deletes your account, all your leads, searches, messages and settings. This cannot be undone.</p>
+    <button type="button" class="sec" style="color:var(--red);border-color:var(--red)" onclick="delAccount()">Delete my account</button>
+  </div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
@@ -114,6 +120,12 @@ async function loadPreview() {
   const p = await api('/api/settings/preview');
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   $('#preview').innerHTML = `<pre><b>Subject:</b> ${esc(p.first.subject)}\n\n${esc(p.first.text)}</pre>`;
+}
+async function delAccount() {
+  if (!confirm('Delete your account and all your leads and data permanently? This cannot be undone.')) return;
+  if (!confirm('Last chance — really delete everything?')) return;
+  try { await api('/api/me', { method: 'DELETE' }); alert('Your account has been deleted.'); location.href = '/signup'; }
+  catch (e) { alert('Could not delete: ' + e.message); }
 }
 loadSettings();
 </script>

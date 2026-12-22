@@ -16,4 +16,16 @@ function isMobileNG(e164) {
   return !!e164 && /^\+234(70|71|80|81|90|91)\d{8}$/.test(e164);
 }
 
-module.exports = { normalizeNG, isMobileNG };
+// General international cleaner for worldwide search results.
+// Keeps a leading + and digits; returns null if it clearly isn't a phone number.
+function cleanPhone(raw) {
+  if (!raw) return null;
+  const first = String(raw).split(/[;,/]/)[0];
+  let d = first.replace(/[^\d+]/g, '');
+  if (d.indexOf('+') > 0) d = d.replace(/\+/g, '');     // '+' only valid at start
+  const digits = d.replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) return null;
+  return d;
+}
+
+module.exports = { normalizeNG, isMobileNG, cleanPhone };
