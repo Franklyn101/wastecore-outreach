@@ -2,6 +2,13 @@
 
 A multi-user cold-email tool. Anyone can sign up, connect their own email, find businesses across any Nigerian state (hotels, restaurants, event centres, offices, schools, shops and more), and send cold emails about whatever they offer — with open/click tracking, follow-ups, opt-outs and a dashboard.
 
+## Stack & architecture
+
+- **Frontend:** Next.js (App Router) + React, one shared dark theme in `app/globals.css`. Pages: landing (static marketing page in `public/landing.html`), `/login` `/signup` `/forgot` `/reset`, and the app — `/dashboard`, `/settings`, `/admin`, `/add`.
+- **Backend:** Node.js + Express, mounted inside a **custom Next.js server** (`server.js`) so pages and the API run in one process / one deploy. All API, tracking, webhook and auth routes live in `src/api.js`; the data layer and integrations are the framework-agnostic modules in `src/` (SQLite via Node's built-in `node:sqlite`, nodemailer, Paystack, Google Places, OpenStreetMap).
+- **Run locally:** `npm install`, then `npm run dev` (or `npm run build && npm start` for production). The server listens on `PORT` (default 3000).
+- **Deploy (Railway):** `railway.json` builds with `npm run build` (`next build`) and starts with `npm start` (`node server.js`). Attach a Volume at `/data` and set `DB_PATH=/data/outreach.db` so accounts survive redeploys.
+
 ## How accounts work
 
 - **Sign up / log in** at `/signup` and `/login`. Each user's leads, searches, settings and sending are completely private to them.
