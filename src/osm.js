@@ -94,23 +94,24 @@ async function fetchOverpass(query) {
   throw new Error('All OpenStreetMap servers failed: ' + lastErr?.message);
 }
 
-async function discoverOSM({ only, state, city } = {}) {
+async function discoverOSM({ only, state, city, userId, searchId, maxNew = Infinity } = {}) {
   const loc = resolveLocation({ state, city });
   const cats = only?.length ? only : Object.keys(MAP);
   const where = loc.city ? `${loc.city.name}, ${loc.state.name}` : `all of ${loc.state.name} State`;
   const catLabel = only?.length ? only.map(c => c.replace(/_/g, ' ')).join(', ') : 'all business types';
   console.log(`  Searching OpenStreetMap in ${where} for: ${catLabel}`);
-  // A whole state can be large: one category per request so nothing times out.
   const batches = loc.city ? [cats] : cats.map(c => [c]);
-  let found = 0, inserted = 0, withPhone = 0, withEmail = 0;
+  let found = 0, inserted = 0, withPhone = 0, withEmail = 0, quotaReached = false;
   for (const batch of batches) {
+    if (quotaReached) break;
     const data = await fetchOverpass(buildQuery(batch, loc));
     let n = 0;
     for (const el of data.elements || []) {
       if (!el.tags?.name) continue;
       const b = toBusiness(el, { state: loc.state.name, city: loc.city?.name });
       if (only?.length && !only.includes(b.category)) continue;
-      const r = upsertBusiness(b);
+      if (inserted >= maxNew) { quotaReached = true; break; }
+      const r = upsertBusiness(b, userId, searchId);
       found++; n++;
       if (r.inserted) inserted++;
       if (b.phone) withPhone++;
@@ -118,18 +119,20 @@ async function discoverOSM({ only, state, city } = {}) {
     }
     if (batches.length > 1) {
       console.log(`  ${batch[0].padEnd(15)} ${n} found`);
-      await new Promise(r => setTimeout(r, 2000)); // be polite to the free servers
+      await new Promise(r => setTimeout(r, 2000));
     }
   }
-  // If the state boundary lookup returned nothing, search each listed city instead.
-  if (!loc.city && found === 0) {
+  if (!loc.city && found === 0 && !quotaReached) {
     console.log('  State boundary returned nothing — searching its main cities instead');
     for (const c of loc.state.cities) {
-      const r = await discoverOSM({ only, state: loc.state.name, city: c.name });
+      if (inserted >= maxNew) { quotaReached = true; break; }
+      const r = await discoverOSM({ only, state: loc.state.name, city: c.name, userId, searchId, maxNew: maxNew - inserted });
       found += r.found; inserted += r.inserted; withPhone += r.with_phone; withEmail += r.with_email;
+      if (r.quota_reached) quotaReached = true;
     }
   }
-  return { area: where, found, inserted, with_phone: withPhone, with_email: withEmail };
+  if (quotaReached) console.log('  Reached your free lead limit — upgrade to keep adding more.');
+  return { area: where, found, inserted, with_phone: withPhone, with_email: withEmail, quota_reached: quotaReached };
 }
 
 module.exports = { discoverOSM, toBusiness, buildQuery, categorize };

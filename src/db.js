@@ -1,16 +1,15 @@
 // Node's built-in SQLite (Node 22.13+): no native module to compile, so it can't break on deploy.
-// Hide its one-time "experimental" notice.
 const emit = process.emitWarning;
 process.emitWarning = (w, ...a) => (String(w?.message ?? w).includes('SQLite') ? undefined : emit.call(process, w, ...a));
 const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 const crypto = require('crypto');
-
 const fs = require('fs');
+
 const dbFile = process.env.DB_PATH || path.join(__dirname, '..', 'outreach.db');
 fs.mkdirSync(path.dirname(dbFile), { recursive: true });
 const db = new DatabaseSync(dbFile);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
 
 // node:sqlite rejects named parameters the SQL doesn't use; drop unused keys so callers can pass whole objects.
 const rawPrepare = db.prepare.bind(db);
@@ -25,25 +24,72 @@ db.prepare = sql => {
     return args;
   };
   return {
-    run: (...args) => stmt.run(...fix(args)),
-    get: (...args) => stmt.get(...fix(args)),
-    all: (...args) => stmt.all(...fix(args)),
+    run: (...a) => stmt.run(...fix(a)),
+    get: (...a) => stmt.get(...fix(a)),
+    all: (...a) => stmt.all(...fix(a)),
   };
 };
 
+const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col);
+const tableExists = t => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+
+// Bring an older database's columns up to date before anything references them.
+const ensureCols = (table, cols) => { if (!tableExists(table)) return; for (const [c, type] of cols) if (!hasCol(table, c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${type}`); };
+ensureCols('businesses', [['user_id', 'INTEGER'], ['state', 'TEXT'], ['city', 'TEXT']]);
+ensureCols('messages', [['user_id', 'INTEGER'], ['track_token', 'TEXT'], ['delivered_at', 'TEXT'], ['opened_at', 'TEXT'],
+  ['open_count', 'INTEGER DEFAULT 0'], ['clicked_at', 'TEXT'], ['click_count', 'INTEGER DEFAULT 0'], ['delivery_status', 'TEXT']]);
+ensureCols('searches', [['user_id', 'INTEGER']]);
+
+// ---------------- Base tables ----------------
 db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  email         TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  name          TEXT,
+  plan          TEXT DEFAULT 'free',   -- free | pro
+  is_admin      INTEGER DEFAULT 0,
+  created_at    TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token      TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT DEFAULT (datetime('now')),
+  last_seen  TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  sender_name   TEXT,
+  reply_to      TEXT,
+  contact       TEXT,          -- phone / WhatsApp the user wants shown
+  website       TEXT,
+  offer         TEXT,          -- one-line description of what they sell
+  smtp_host     TEXT,
+  smtp_port     INTEGER DEFAULT 587,
+  smtp_user     TEXT,
+  smtp_pass     TEXT,
+  email_from    TEXT,
+  subject_tpl   TEXT,
+  body_tpl      TEXT,
+  follow_subject_tpl TEXT,
+  follow_body_tpl    TEXT,
+  updated_at    TEXT
+);
 CREATE TABLE IF NOT EXISTS businesses (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  place_id      TEXT UNIQUE,
+  user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  place_id      TEXT UNIQUE,   -- stored namespaced per user: "u<id>|<rawid>"
   name          TEXT NOT NULL,
   category      TEXT,
   address       TEXT,
-  phone         TEXT,          -- normalised +234...
-  whatsapp      TEXT,          -- defaults to phone if it is a mobile number
+  phone         TEXT,
+  whatsapp      TEXT,
   website       TEXT,
   email         TEXT,
   rating        REAL,
-  status        TEXT DEFAULT 'new',  -- new | contacted | replied | interested | customer | not_interested
+  state         TEXT,
+  city          TEXT,
+  status        TEXT DEFAULT 'new',
   opted_out     INTEGER DEFAULT 0,
   unsub_token   TEXT,
   notes         TEXT,
@@ -52,95 +98,179 @@ CREATE TABLE IF NOT EXISTS businesses (
 );
 CREATE TABLE IF NOT EXISTS messages (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  business_id  INTEGER REFERENCES businesses(id),
-  channel      TEXT,           -- email | whatsapp | sms
-  step         INTEGER DEFAULT 1, -- 1 = first message, 2 = follow-up
+  user_id      INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  business_id  INTEGER REFERENCES businesses(id) ON DELETE CASCADE,
+  channel      TEXT,
+  step         INTEGER DEFAULT 1,
   to_address   TEXT,
-  status       TEXT,           -- sent | failed | dry_run
+  status       TEXT,
   provider_id  TEXT,
   error        TEXT,
+  track_token  TEXT,
+  delivered_at TEXT,
+  opened_at    TEXT,
+  open_count   INTEGER DEFAULT 0,
+  clicked_at   TEXT,
+  click_count  INTEGER DEFAULT 0,
+  delivery_status TEXT,
   sent_at      TEXT DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_msg_biz ON messages(business_id, channel);
-`);
-
-// ---- Tracking columns (added to existing databases too) ----
-const msgCols = db.prepare('PRAGMA table_info(messages)').all().map(c => c.name);
-for (const [col, type] of [
-  ['track_token', 'TEXT'],      // short id used in pixel + tracked links
-  ['delivered_at', 'TEXT'],     // WhatsApp / SMS delivery receipt
-  ['opened_at', 'TEXT'],        // email pixel loaded / WhatsApp "read"
-  ['open_count', 'INTEGER DEFAULT 0'],
-  ['clicked_at', 'TEXT'],       // tracked link clicked (email or SMS)
-  ['click_count', 'INTEGER DEFAULT 0'],
-  ['delivery_status', 'TEXT'],  // last raw status from provider
-]) if (!msgCols.includes(col)) db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${type}`);
-db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_token ON messages(track_token);
-         CREATE INDEX IF NOT EXISTS idx_msg_provider ON messages(provider_id);`);
-
-// ---- Location columns (multi-state support) ----
-const bizCols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
-if (!bizCols.includes('state')) {
-  db.exec('ALTER TABLE businesses ADD COLUMN state TEXT');
-  db.exec('ALTER TABLE businesses ADD COLUMN city TEXT');
-  // Everything collected before this existed was Yenagoa
-  db.exec("UPDATE businesses SET state = 'Bayelsa', city = 'Yenagoa' WHERE state IS NULL");
-}
-db.exec('CREATE INDEX IF NOT EXISTS idx_biz_state ON businesses(state, city)');
-
-// ---- Search history: every search/import is saved with the businesses it returned ----
-db.exec(`
 CREATE TABLE IF NOT EXISTS searches (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  source      TEXT,          -- osm | google | csv
-  state       TEXT,
-  city        TEXT,
-  categories  TEXT,          -- comma list, empty = all
-  label       TEXT,          -- e.g. file name for imports
-  found       INTEGER DEFAULT 0,
-  inserted    INTEGER DEFAULT 0,
-  status      TEXT DEFAULT 'running',  -- running | done | failed
-  error       TEXT,
-  started_at  TEXT DEFAULT (datetime('now')),
-  finished_at TEXT
+  user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  source      TEXT, state TEXT, city TEXT, categories TEXT, label TEXT,
+  found INTEGER DEFAULT 0, inserted INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'running', error TEXT,
+  started_at TEXT DEFAULT (datetime('now')), finished_at TEXT
 );
 CREATE TABLE IF NOT EXISTS search_results (
   search_id   INTEGER REFERENCES searches(id) ON DELETE CASCADE,
-  business_id INTEGER REFERENCES businesses(id),
+  business_id INTEGER REFERENCES businesses(id) ON DELETE CASCADE,
   is_new      INTEGER DEFAULT 0,
   PRIMARY KEY (search_id, business_id)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('created_at', datetime('now'));
+CREATE INDEX IF NOT EXISTS idx_msg_biz ON messages(business_id, channel);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_token ON messages(track_token);
+CREATE INDEX IF NOT EXISTS idx_msg_provider ON messages(provider_id);
+CREATE INDEX IF NOT EXISTS idx_biz_user ON businesses(user_id, state, city);
 `);
-// Searches still "running" when the app restarted never finished
-db.exec("UPDATE searches SET status = 'failed', error = 'App restarted before this finished', finished_at = datetime('now') WHERE status = 'running'");
 
-let currentSearch = null;
-function startSearch({ source, state, city, categories, label }) {
-  const r = db.prepare(`INSERT INTO searches (source, state, city, categories, label) VALUES (?, ?, ?, ?, ?)`)
-    .run(source, state || null, city || null, (categories || []).join(','), label || null);
-  currentSearch = Number(r.lastInsertRowid);
-  return currentSearch;
+// ---------------- Password + session helpers ----------------
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(pw), salt, 32).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+function checkPassword(pw, stored) {
+  if (!stored || !stored.startsWith('scrypt$')) return false;
+  const [, salt, hash] = stored.split('$');
+  const test = crypto.scryptSync(String(pw), salt, 32).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(test, 'hex'));
+}
+
+const DEFAULT_SUBJECT = 'A quick note for {{name}}';
+const DEFAULT_BODY = `Hello {{name}} team,
+
+{{offer}}
+
+Would it be alright to send a bit more information, or arrange a quick call? You can reach me on {{contact}}.
+
+Best regards,
+{{sender_name}}
+{{website}}`;
+const DEFAULT_FOLLOW_SUBJECT = 'Re: A quick note for {{name}}';
+const DEFAULT_FOLLOW_BODY = `Hello {{name}} team,
+
+Just following up on my last message in case it was missed. If this could be useful for {{name}}, reply here or reach me on {{contact}}.
+
+Best regards,
+{{sender_name}}
+{{website}}`;
+
+function createUser({ email, password, name, plan, is_admin }) {
+  email = String(email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter a valid email address');
+  if (String(password || '').length < 8) throw new Error('Password must be at least 8 characters');
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new Error('That email is already registered — try logging in');
+  const r = db.prepare('INSERT INTO users (email, password_hash, name, plan, is_admin) VALUES (?, ?, ?, ?, ?)')
+    .run(email, hashPassword(password), name || null, plan || 'free', is_admin ? 1 : 0);
+  const id = Number(r.lastInsertRowid);
+  db.prepare(`INSERT INTO user_settings (user_id, sender_name, subject_tpl, body_tpl, follow_subject_tpl, follow_body_tpl, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`)
+    .run(id, name || null, DEFAULT_SUBJECT, DEFAULT_BODY, DEFAULT_FOLLOW_SUBJECT, DEFAULT_FOLLOW_BODY);
+  return getUser(id);
+}
+function verifyLogin(email, password) {
+  const u = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email || '').trim().toLowerCase());
+  return u && checkPassword(password, u.password_hash) ? publicUser(u) : null;
+}
+const publicUser = u => u && { id: u.id, email: u.email, name: u.name, plan: u.plan, is_admin: !!u.is_admin, created_at: u.created_at };
+const getUser = id => publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
+const setPlan = (id, plan) => db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(plan, id);
+
+function createSession(userId) {
+  const t = crypto.randomBytes(24).toString('base64url');
+  db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(t, userId);
+  return t;
+}
+function getSessionUser(token) {
+  if (!token) return null;
+  const s = db.prepare('SELECT user_id FROM sessions WHERE token = ?').get(token);
+  if (!s) return null;
+  db.prepare("UPDATE sessions SET last_seen = datetime('now') WHERE token = ?").run(token);
+  return getUser(s.user_id);
+}
+const destroySession = token => token && db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+
+// ---------------- Settings ----------------
+function getSettings(userId) {
+  return db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) || { user_id: userId };
+}
+function saveSettings(userId, s) {
+  const fields = ['sender_name', 'reply_to', 'contact', 'website', 'offer', 'smtp_host', 'smtp_port',
+    'smtp_user', 'smtp_pass', 'email_from', 'subject_tpl', 'body_tpl', 'follow_subject_tpl', 'follow_body_tpl'];
+  const cur = getSettings(userId);
+  const merged = { ...cur };
+  for (const f of fields) if (f in s) merged[f] = s[f];
+  db.prepare(`INSERT INTO user_settings (user_id, sender_name, reply_to, contact, website, offer, smtp_host, smtp_port,
+      smtp_user, smtp_pass, email_from, subject_tpl, body_tpl, follow_subject_tpl, follow_body_tpl, updated_at)
+    VALUES (@user_id, @sender_name, @reply_to, @contact, @website, @offer, @smtp_host, @smtp_port,
+      @smtp_user, @smtp_pass, @email_from, @subject_tpl, @body_tpl, @follow_subject_tpl, @follow_body_tpl, datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET
+      sender_name=@sender_name, reply_to=@reply_to, contact=@contact, website=@website, offer=@offer,
+      smtp_host=@smtp_host, smtp_port=@smtp_port, smtp_user=@smtp_user, smtp_pass=@smtp_pass, email_from=@email_from,
+      subject_tpl=@subject_tpl, body_tpl=@body_tpl, follow_subject_tpl=@follow_subject_tpl, follow_body_tpl=@follow_body_tpl,
+      updated_at=datetime('now')`)
+    .run({ user_id: userId, ...Object.fromEntries(fields.map(f => [f, merged[f] ?? null])) });
+  return getSettings(userId);
+}
+// Does the user have enough set up to actually send email?
+function emailReady(userId) {
+  const s = getSettings(userId);
+  return !!(s.smtp_host && s.smtp_user && s.smtp_pass && s.email_from);
+}
+
+// ---------------- Quotas (free tier) ----------------
+const FREE_LEADS = Number(process.env.FREE_LEADS || 100);
+const FREE_EMAILS = Number(process.env.FREE_EMAILS || 50);
+function leadCount(userId) { return db.prepare('SELECT COUNT(*) n FROM businesses WHERE user_id = ?').get(userId).n; }
+function emailSentCount(userId) { return db.prepare("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel='email' AND status='sent'").get(userId).n; }
+function quota(userId) {
+  const u = getUser(userId);
+  const pro = u?.plan === 'pro';
+  const leadsUsed = leadCount(userId), emailsUsed = emailSentCount(userId);
+  return {
+    plan: u?.plan || 'free', pro,
+    leads: { used: leadsUsed, limit: pro ? null : FREE_LEADS, left: pro ? null : Math.max(0, FREE_LEADS - leadsUsed) },
+    emails: { used: emailsUsed, limit: pro ? null : FREE_EMAILS, left: pro ? null : Math.max(0, FREE_EMAILS - emailsUsed) },
+  };
+}
+
+// ---------------- Search history ----------------
+function startSearch(userId, { source, state, city, categories, label }) {
+  const r = db.prepare('INSERT INTO searches (user_id, source, state, city, categories, label) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(userId, source, state || null, city || null, (categories || []).join(','), label || null);
+  return Number(r.lastInsertRowid);
 }
 function finishSearch(id, { error } = {}) {
   const c = db.prepare('SELECT COUNT(*) found, SUM(is_new) inserted FROM search_results WHERE search_id = ?').get(id);
   db.prepare(`UPDATE searches SET status = ?, error = ?, found = ?, inserted = ?, finished_at = datetime('now') WHERE id = ?`)
     .run(error ? 'failed' : 'done', error || null, c.found || 0, c.inserted || 0, id);
-  if (currentSearch === id) currentSearch = null;
-}
-function linkResult(businessId, isNew) {
-  if (!currentSearch) return;
-  db.prepare('INSERT OR IGNORE INTO search_results (search_id, business_id, is_new) VALUES (?, ?, ?)').run(currentSearch, businessId, isNew ? 1 : 0);
 }
 
 const token = () => crypto.randomBytes(12).toString('hex');
-const shortToken = () => crypto.randomBytes(5).toString('base64url'); // 7 chars, fits in SMS links
+const shortToken = () => crypto.randomBytes(5).toString('base64url');
 
-function upsertBusiness(b) {
-  const existing = b.place_id
-    ? db.prepare('SELECT id FROM businesses WHERE place_id = ?').get(b.place_id)
-    : db.prepare("SELECT id FROM businesses WHERE name = ? AND IFNULL(phone,'') = IFNULL(?, '') AND IFNULL(state,'') = IFNULL(?, '')").get(b.name, b.phone, b.state ?? null);
+// ---------------- Businesses ----------------
+function upsertBusiness(b, userId, searchId) {
+  const ns = b.place_id ? `u${userId}|${b.place_id}` : null;
+  const existing = ns
+    ? db.prepare('SELECT id FROM businesses WHERE place_id = ?').get(ns)
+    : db.prepare("SELECT id FROM businesses WHERE user_id = ? AND name = ? AND IFNULL(phone,'') = IFNULL(?, '') AND IFNULL(state,'') = IFNULL(?, '')")
+        .get(userId, b.name, b.phone ?? null, b.state ?? null);
+  let id, inserted;
   if (existing) {
     db.prepare(`UPDATE businesses SET
         phone = COALESCE(phone, @phone), whatsapp = COALESCE(whatsapp, @whatsapp),
@@ -148,67 +278,57 @@ function upsertBusiness(b) {
         address = COALESCE(address, @address), rating = COALESCE(@rating, rating),
         state = COALESCE(state, @state), city = COALESCE(city, @city)
       WHERE id = @id`).run({ ...nullify(b), id: existing.id });
-    linkResult(existing.id, false);
-    return { id: existing.id, inserted: false };
+    id = existing.id; inserted = false;
+  } else {
+    const r = db.prepare(`INSERT INTO businesses
+        (user_id, place_id, name, category, address, phone, whatsapp, website, email, rating, state, city, unsub_token)
+        VALUES (@user_id, @place_id, @name, @category, @address, @phone, @whatsapp, @website, @email, @rating, @state, @city, @unsub_token)`)
+      .run({ ...nullify(b), place_id: ns, user_id: userId, unsub_token: token() });
+    id = Number(r.lastInsertRowid); inserted = true;
   }
-  const r = db.prepare(`INSERT INTO businesses
-      (place_id, name, category, address, phone, whatsapp, website, email, rating, state, city, unsub_token)
-      VALUES (@place_id, @name, @category, @address, @phone, @whatsapp, @website, @email, @rating, @state, @city, @unsub_token)`)
-    .run({ ...nullify(b), unsub_token: token() });
-  const id = Number(r.lastInsertRowid);
-  linkResult(id, true);
-  return { id, inserted: true };
+  if (searchId) db.prepare('INSERT OR IGNORE INTO search_results (search_id, business_id, is_new) VALUES (?, ?, ?)').run(searchId, id, inserted ? 1 : 0);
+  return { id, inserted };
 }
-
 function nullify(b) {
-  const keys = ['place_id', 'name', 'category', 'address', 'phone', 'whatsapp', 'website', 'email', 'rating', 'state', 'city'];
+  const keys = ['name', 'category', 'address', 'phone', 'whatsapp', 'website', 'email', 'rating', 'state', 'city'];
   return Object.fromEntries(keys.map(k => [k, b[k] ?? null]));
 }
 
-function optOut({ id, token: t, email, phone }) {
-  if (id) return db.prepare('UPDATE businesses SET opted_out = 1 WHERE id = ?').run(id).changes;
+// opt-out: token is globally unique (public unsubscribe); id/email/phone are scoped to the user
+function optOut({ id, token: t, email, phone, userId }) {
   if (t) return db.prepare('UPDATE businesses SET opted_out = 1 WHERE unsub_token = ?').run(t).changes;
-  if (email) return db.prepare('UPDATE businesses SET opted_out = 1 WHERE lower(email) = lower(?)').run(email).changes;
-  if (phone) return db.prepare('UPDATE businesses SET opted_out = 1 WHERE phone = ? OR whatsapp = ?').run(phone, phone).changes;
+  if (id) return db.prepare('UPDATE businesses SET opted_out = 1 WHERE id = ? AND user_id = ?').run(id, userId).changes;
+  if (email) return db.prepare('UPDATE businesses SET opted_out = 1 WHERE lower(email) = lower(?) AND user_id = ?').run(email, userId).changes;
+  if (phone) return db.prepare('UPDATE businesses SET opted_out = 1 WHERE (phone = ? OR whatsapp = ?) AND user_id = ?').run(phone, phone, userId).changes;
   return 0;
 }
 
-function sentToday(channel) {
-  return db.prepare(`SELECT COUNT(*) n FROM messages
-    WHERE channel = ? AND status = 'sent' AND date(sent_at) = date('now')`).get(channel).n;
+function sentToday(userId, channel) {
+  return db.prepare("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel = ? AND status = 'sent' AND date(sent_at) = date('now')").get(userId, channel).n;
 }
-
 function logMessage(m) {
-  db.prepare(`INSERT INTO messages (business_id, channel, step, to_address, status, provider_id, error, track_token)
-    VALUES (@business_id, @channel, @step, @to_address, @status, @provider_id, @error, @track_token)`)
+  db.prepare(`INSERT INTO messages (user_id, business_id, channel, step, to_address, status, provider_id, error, track_token)
+    VALUES (@user_id, @business_id, @channel, @step, @to_address, @status, @provider_id, @error, @track_token)`)
     .run({ provider_id: null, error: null, step: 1, track_token: null, ...m });
-  if (m.status === 'sent') {
-    db.prepare(`UPDATE businesses SET status = 'contacted' WHERE id = ? AND status = 'new'`).run(m.business_id);
-  }
+  if (m.status === 'sent') db.prepare("UPDATE businesses SET status = 'contacted' WHERE id = ? AND status = 'new'").run(m.business_id);
 }
 
-// ---- Tracking events ----
-// Opens within this many seconds of sending are usually mail-server scanners, not people.
+// ---------------- Tracking (keyed by globally-unique token / provider id) ----------------
 const BOT_OPEN_SECONDS = Number(process.env.IGNORE_OPENS_WITHIN_SECONDS || 20);
-
 function trackOpen(t) {
   const m = db.prepare('SELECT id, sent_at FROM messages WHERE track_token = ?').get(t);
   if (!m) return;
   const age = db.prepare("SELECT (julianday('now') - julianday(?)) * 86400 AS s").get(m.sent_at).s;
   if (age < BOT_OPEN_SECONDS) return;
-  db.prepare(`UPDATE messages SET open_count = open_count + 1, opened_at = COALESCE(opened_at, datetime('now')) WHERE id = ?`).run(m.id);
+  db.prepare("UPDATE messages SET open_count = open_count + 1, opened_at = COALESCE(opened_at, datetime('now')) WHERE id = ?").run(m.id);
 }
-
 function trackClick(t) {
   const m = db.prepare('SELECT id, business_id, channel FROM messages WHERE track_token = ?').get(t);
   if (!m) return null;
-  // A click proves an email was opened (even if images were blocked). Not true for SMS, which has no "open".
   const alsoOpen = m.channel === 'email' ? ", opened_at = COALESCE(opened_at, datetime('now')), open_count = MAX(open_count, 1)" : '';
   db.prepare(`UPDATE messages SET click_count = click_count + 1, clicked_at = COALESCE(clicked_at, datetime('now'))${alsoOpen} WHERE id = ?`).run(m.id);
   return m;
 }
-
-// status: delivered | read | failed | (anything else is stored raw)
 function trackProviderStatus(providerId, status, error) {
   if (!providerId) return;
   const s = String(status || '').toLowerCase();
@@ -219,45 +339,67 @@ function trackProviderStatus(providerId, status, error) {
   db.prepare(`UPDATE messages SET ${sets.join(', ')} WHERE provider_id = @id`).run({ id: providerId, status: s, error: error || null });
 }
 
-function engagement() {
+function engagement(userId) {
   return db.prepare(`SELECT channel,
-      SUM(status = 'sent') AS sent,
-      SUM(delivered_at IS NOT NULL) AS delivered,
-      SUM(opened_at IS NOT NULL) AS opened,
-      SUM(clicked_at IS NOT NULL) AS clicked
-    FROM messages WHERE status IN ('sent','failed') GROUP BY channel`).all();
+      SUM(status = 'sent') AS sent, SUM(delivered_at IS NOT NULL) AS delivered,
+      SUM(opened_at IS NOT NULL) AS opened, SUM(clicked_at IS NOT NULL) AS clicked
+    FROM messages WHERE user_id = ? AND status IN ('sent','failed') GROUP BY channel`).all(userId);
 }
-
-function stats() {
-  const one = sql => db.prepare(sql).get().n;
+function stats(userId) {
+  const one = sql => db.prepare(sql).get(userId).n;
   return {
-    businesses: one('SELECT COUNT(*) n FROM businesses'),
-    with_email: one("SELECT COUNT(*) n FROM businesses WHERE email IS NOT NULL"),
-    with_phone: one("SELECT COUNT(*) n FROM businesses WHERE phone IS NOT NULL"),
-    opted_out: one('SELECT COUNT(*) n FROM businesses WHERE opted_out = 1'),
-    by_state: db.prepare('SELECT state, COUNT(*) n FROM businesses GROUP BY state ORDER BY n DESC').all(),
-    by_category: db.prepare('SELECT category, COUNT(*) n FROM businesses GROUP BY category ORDER BY n DESC').all(),
-    by_status: db.prepare('SELECT status, COUNT(*) n FROM businesses GROUP BY status').all(),
-    sent: db.prepare("SELECT channel, step, COUNT(*) n FROM messages WHERE status='sent' GROUP BY channel, step").all(),
-    sent_today: { email: sentToday('email'), whatsapp: sentToday('whatsapp'), sms: sentToday('sms') },
-    engagement: engagement(),
+    businesses: one('SELECT COUNT(*) n FROM businesses WHERE user_id = ?'),
+    with_email: one("SELECT COUNT(*) n FROM businesses WHERE user_id = ? AND email IS NOT NULL"),
+    with_phone: one("SELECT COUNT(*) n FROM businesses WHERE user_id = ? AND phone IS NOT NULL"),
+    opted_out: one('SELECT COUNT(*) n FROM businesses WHERE user_id = ? AND opted_out = 1'),
+    by_state: db.prepare('SELECT state, COUNT(*) n FROM businesses WHERE user_id = ? GROUP BY state ORDER BY n DESC').all(userId),
+    by_category: db.prepare('SELECT category, COUNT(*) n FROM businesses WHERE user_id = ? GROUP BY category ORDER BY n DESC').all(userId),
+    by_status: db.prepare('SELECT status, COUNT(*) n FROM businesses WHERE user_id = ? GROUP BY status').all(userId),
+    sent: db.prepare("SELECT channel, step, COUNT(*) n FROM messages WHERE user_id = ? AND status='sent' GROUP BY channel, step").all(userId),
+    sent_today: { email: sentToday(userId, 'email'), whatsapp: sentToday(userId, 'whatsapp'), sms: sentToday(userId, 'sms') },
+    engagement: engagement(userId),
+    quota: quota(userId),
   };
 }
 
-// ---- Is the database on permanent storage? ----
 function storageInfo() {
   const file = db.prepare('PRAGMA database_list').all().find(d => d.name === 'main')?.file || '';
   const onRailway = !!(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
   const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH || '';
   const persistent = !onRailway || (!!volume && file.startsWith(volume));
   let problem = null;
-  if (onRailway && !volume) problem = 'No Railway Volume is attached. Your leads and search history are wiped every time the app redeploys or restarts.';
+  if (onRailway && !volume) problem = 'No Railway Volume is attached. All accounts and leads are wiped every time the app redeploys or restarts.';
   else if (onRailway && !persistent) problem = `A Volume is attached at ${volume}, but the database is saved at ${file}. Set DB_PATH=${volume.replace(/\/$/, '')}/outreach.db in Railway Variables.`;
-  return {
-    persistent, problem, file, volume: volume || null,
-    created_at: db.prepare("SELECT value FROM meta WHERE key = 'created_at'").get()?.value,
-  };
+  return { persistent, problem, file, volume: volume || null };
 }
 
-module.exports = { startSearch, finishSearch, storageInfo, db, upsertBusiness, optOut, sentToday, logMessage, stats, shortToken,
-  trackOpen, trackClick, trackProviderStatus };
+// ---------------- One-time migration of a pre-accounts database ----------------
+function migrateLegacy() {
+  if (db.prepare("SELECT value FROM meta WHERE key='accounts_migrated'").get()) return;
+  const legacy = tableExists('businesses') && !db.prepare('SELECT 1 FROM users LIMIT 1').get()
+    && db.prepare('SELECT COUNT(*) n FROM businesses').get().n > 0
+    && db.prepare("SELECT COUNT(*) n FROM businesses WHERE user_id IS NULL").get().n > 0;
+  if (legacy) {
+    const email = (process.env.OWNER_EMAIL || 'owner@wastecore.local').toLowerCase();
+    const pw = process.env.OWNER_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    const owner = createUser({ email, password: pw, name: 'Owner', plan: 'pro', is_admin: 1 });
+    db.prepare('UPDATE businesses SET user_id = ? WHERE user_id IS NULL').run(owner.id);
+    if (hasCol('messages', 'user_id')) db.prepare('UPDATE messages SET user_id = ? WHERE user_id IS NULL').run(owner.id);
+    if (hasCol('searches', 'user_id')) db.prepare('UPDATE searches SET user_id = ? WHERE user_id IS NULL').run(owner.id);
+    // namespace existing place_ids so other users can hold the same place
+    db.prepare("UPDATE businesses SET place_id = 'u' || user_id || '|' || place_id WHERE place_id IS NOT NULL AND place_id NOT LIKE 'u%|%'").run();
+    console.log(`Migrated existing data to owner account ${email}${process.env.OWNER_PASSWORD ? '' : ` (temp password: ${pw})`}`);
+  }
+  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('accounts_migrated', datetime('now'))").run();
+}
+migrateLegacy();
+db.exec("UPDATE searches SET status='failed', error='App restarted', finished_at=datetime('now') WHERE status='running'");
+
+module.exports = {
+  db, token, shortToken,
+  createUser, verifyLogin, getUser, setPlan, createSession, getSessionUser, destroySession,
+  getSettings, saveSettings, emailReady, quota, FREE_LEADS, FREE_EMAILS,
+  startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
+  trackOpen, trackClick, trackProviderStatus, storageInfo,
+  DEFAULT_SUBJECT, DEFAULT_BODY, DEFAULT_FOLLOW_SUBJECT, DEFAULT_FOLLOW_BODY,
+};

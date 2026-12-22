@@ -27,31 +27,32 @@ function importCsv(file) {
   return importCsvText(fs.readFileSync(file, 'utf8'));
 }
 
-function importCsvText(text, defaults = {}) {
+function importCsvText(text, { state, city, userId, searchId, maxNew = Infinity } = {}) {
   const [header, ...rows] = parseCsv(text.replace(/^\uFEFF/, ''));
   if (!header) throw new Error('CSV is empty');
   const idx = Object.fromEntries(header.map((h, i) => [h.trim().toLowerCase(), i]));
   if (idx.name === undefined) throw new Error('CSV needs at least a "name" column');
-  let inserted = 0;
+  let inserted = 0, quotaReached = false;
   for (const r of rows) {
+    if (inserted >= maxNew) { quotaReached = true; break; }
     const get = k => (idx[k] !== undefined ? r[idx[k]]?.trim() : '') || null;
     const phone = normalizeNG(get('phone'));
     const res = upsertBusiness({
       name: get('name'), category: get('category') || 'small_business', phone,
       whatsapp: isMobileNG(phone) ? phone : null, email: get('email')?.toLowerCase(),
       website: get('website'), address: get('address'),
-      state: findState(get('state'))?.name || defaults.state || null,
-      city: get('city') || defaults.city || null,
-    });
+      state: findState(get('state'))?.name || state || null,
+      city: get('city') || city || null,
+    }, userId, searchId);
     if (res.inserted) inserted++;
   }
-  return { rows: rows.length, inserted };
+  return { rows: rows.length, inserted, quota_reached: quotaReached };
 }
 
-function exportCsv({ search, state, city } = {}) {
+function exportCsv(userId, { search, state, city } = {}) {
   const cols = ['id', 'name', 'category', 'state', 'city', 'phone', 'whatsapp', 'email', 'website', 'address', 'rating', 'status', 'opted_out', 'notes'];
   const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-  const where = ['1=1'], args = [];
+  const where = ['user_id = ?'], args = [userId];
   if (search) { where.push('id IN (SELECT business_id FROM search_results WHERE search_id = ?)'); args.push(Number(search)); }
   if (state) { where.push('state = ?'); args.push(state); }
   if (city) { where.push('city = ?'); args.push(city); }

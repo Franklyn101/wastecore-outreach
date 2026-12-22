@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · Outreach</title>
+<style>
+  :root { --g:#1f7a3f; --bd:#e3e6e8; --mut:#6b7378; --red:#b42318; }
+  * { box-sizing:border-box }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:#f6f7f8; color:#1b1f22 }
+  header { background:var(--g); color:#fff; padding:14px 24px; display:flex; align-items:center; gap:14px }
+  header h1 { font-size:18px; margin:0 } header a { color:#fff; font-weight:600; text-decoration:none; margin-left:auto }
+  main { padding:20px 24px; max-width:760px; margin:auto }
+  .card { background:#fff; border:1px solid var(--bd); border-radius:12px; padding:18px 20px; margin-bottom:18px }
+  h2 { font-size:16px; margin:0 0 4px } .sub { color:var(--mut); margin:0 0 14px; font-size:13px }
+  label { display:block; font-size:13px; color:#555; margin:12px 0 4px; font-weight:600 }
+  input, textarea, select { width:100%; box-sizing:border-box; padding:10px; border:1px solid #d6dadd; border-radius:9px; font:inherit; background:#fff }
+  textarea { min-height:150px; font-family:inherit; resize:vertical }
+  .two { display:flex; gap:12px } .two > div { flex:1 }
+  .hint { font-size:12px; color:var(--mut); margin-top:4px }
+  button { background:var(--g); color:#fff; border:0; border-radius:9px; padding:11px 16px; font:inherit; font-weight:700; cursor:pointer }
+  button.sec { background:#fff; color:var(--g); border:1px solid var(--g) }
+  .bar { position:sticky; bottom:0; background:#f6f7f8; padding:14px 0; display:flex; gap:10px; align-items:center }
+  .msg { font-weight:600 } .ok { color:var(--g) } .err { color:var(--red) }
+  .ph { background:#f1f3f4; border-radius:6px; padding:1px 6px; font-family:ui-monospace,monospace; font-size:12px }
+  pre { background:#fafbfb; border:1px solid var(--bd); border-radius:8px; padding:10px; white-space:pre-wrap; font:13px/1.5 system-ui,sans-serif; margin:6px 0 0 }
+</style>
+</head>
+<body>
+<header><h1>⚙ Settings</h1><a href="/">← Back to dashboard</a></header>
+<main>
+  <form id="f">
+  <div class="card">
+    <h2>Your identity</h2>
+    <p class="sub">These fill the placeholders in your message. <span class="ph">{{sender_name}}</span> <span class="ph">{{contact}}</span> <span class="ph">{{website}}</span> <span class="ph">{{offer}}</span></p>
+    <div class="two">
+      <div><label>Your name / company</label><input name="sender_name" placeholder="e.g. Jane, WasteCore"></div>
+      <div><label>Contact (phone / WhatsApp)</label><input name="contact" placeholder="e.g. 0803 123 4567"></div>
+    </div>
+    <label>Website (optional)</label><input name="website" placeholder="e.g. wastecore.com.ng">
+    <label>One line about what you offer</label>
+    <input name="offer" placeholder="e.g. We provide scheduled waste collection for businesses in your area.">
+  </div>
+
+  <div class="card">
+    <h2>Your email account (SMTP)</h2>
+    <p class="sub">Emails send from your own account. Get these from your email provider (Brevo, Zoho, Gmail app password, Outlook, etc.). We never show your password back.</p>
+    <div class="two">
+      <div><label>SMTP host</label><input name="smtp_host" placeholder="smtp-relay.brevo.com"></div>
+      <div style="max-width:120px"><label>Port</label><input name="smtp_port" type="number" placeholder="587"></div>
+    </div>
+    <div class="two">
+      <div><label>SMTP username</label><input name="smtp_user" autocomplete="off" placeholder="your login"></div>
+      <div><label>SMTP password / key</label><input name="smtp_pass" type="password" autocomplete="new-password" placeholder="••••••••"></div>
+    </div>
+    <div class="two">
+      <div><label>From address</label><input name="email_from" placeholder="you@yourdomain.com"></div>
+      <div><label>Reply-to (optional)</label><input name="reply_to" placeholder="where replies should go"></div>
+    </div>
+    <div class="hint">Send cold email from a subdomain or a dedicated address, not your main inbox, and set up SPF/DKIM so it doesn't go to spam.</div>
+    <p style="margin-top:12px"><button type="button" class="sec" onclick="testSmtp()">Test connection</button> <span id="testMsg" class="msg"></span></p>
+  </div>
+
+  <div class="card">
+    <h2>Your message</h2>
+    <p class="sub">Placeholders: <span class="ph">{{name}}</span> business name · <span class="ph">{{city}}</span> · <span class="ph">{{offer}}</span> · <span class="ph">{{sender_name}}</span> · <span class="ph">{{contact}}</span> · <span class="ph">{{website}}</span>. An unsubscribe link is added automatically.</p>
+    <label>Subject</label><input name="subject_tpl">
+    <label>Body</label><textarea name="body_tpl"></textarea>
+    <h2 style="margin-top:18px">Follow-up (sent a few days later if no reply)</h2>
+    <label>Subject</label><input name="follow_subject_tpl">
+    <label>Body</label><textarea name="follow_body_tpl"></textarea>
+    <p style="margin-top:10px"><button type="button" class="sec" onclick="loadPreview()">Preview</button></p>
+    <div id="preview"></div>
+  </div>
+
+  <div class="bar">
+    <button type="submit">Save settings</button>
+    <span id="saveMsg" class="msg"></span>
+  </div>
+  </form>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const f = document.getElementById('f');
+async function api(url, opts = {}) {
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (r.status === 401) { location.href = '/login'; throw new Error('login'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.status);
+  return d;
+}
+async function loadSettings() {
+  const s = await api('/api/settings');
+  for (const el of f.elements) if (el.name && s[el.name] != null) el.value = s[el.name];
+}
+async function save(e) {
+  if (e) e.preventDefault();
+  const body = Object.fromEntries(new FormData(f));
+  const m = $('#saveMsg'); m.textContent = 'Saving…'; m.className = 'msg';
+  try { await api('/api/settings', { method: 'POST', body: JSON.stringify(body) }); m.textContent = 'Saved ✓'; m.className = 'msg ok'; }
+  catch (err) { m.textContent = err.message; m.className = 'msg err'; }
+}
+f.onsubmit = save;
+async function testSmtp() {
+  const m = $('#testMsg'); m.textContent = 'Saving & testing…'; m.className = 'msg';
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(f))) });
+    await api('/api/settings/test', { method: 'POST', body: '{}' });
+    m.textContent = 'Connected ✓ your email is ready'; m.className = 'msg ok';
+  } catch (err) { m.textContent = 'Failed: ' + err.message; m.className = 'msg err'; }
+}
+async function loadPreview() {
+  await api('/api/settings', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(f))) });
+  const p = await api('/api/settings/preview');
+  const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  $('#preview').innerHTML = `<pre><b>Subject:</b> ${esc(p.first.subject)}\n\n${esc(p.first.text)}</pre>`;
+}
+loadSettings();
+</script>
+</body>
+</html>

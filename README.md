@@ -1,6 +1,16 @@
-# WasteCore Outreach
+# Outreach
 
-Finds businesses in **any Nigerian state** (hotels, restaurants, event centres, government offices, schools, shops, churches, estates and more), finds their contacts, and messages them about the **WasteCore Monthly Business Plan** by email, SMS and (later) WhatsApp. It has a dashboard for tracking replies.
+A multi-user cold-email tool. Anyone can sign up, connect their own email, find businesses across any Nigerian state (hotels, restaurants, event centres, offices, schools, shops and more), and send cold emails about whatever they offer — with open/click tracking, follow-ups, opt-outs and a dashboard.
+
+## How accounts work
+
+- **Sign up / log in** at `/signup` and `/login`. Each user's leads, searches, settings and sending are completely private to them.
+- **Settings** (`/settings.html`): each user adds their own **SMTP** details (Brevo, Zoho, a Gmail app password, Outlook, etc.), their sender identity, and writes their own **email + follow-up templates** with placeholders (`{{name}}`, `{{city}}`, `{{offer}}`, `{{sender_name}}`, `{{contact}}`, `{{website}}`).
+- **Free plan limits** (set by the platform owner in `.env`): `FREE_LEADS` business contacts and `FREE_EMAILS` cold emails. When a user hits a limit, finding/sending stops and they're prompted to upgrade. Pro users are unlimited.
+- **Business search is platform-wide:** the owner provides one Google Maps **Demo Key** (free, no card) plus OpenStreetMap; users consume it within their own lead quota, so they don't each need a key.
+- **Payment** isn't wired yet — the upgrade button records interest, and an admin account can lift a user's limit via `POST /api/admin/plan`. Hooking up Paystack/Flutterwave is the next step.
+
+Emails only for now; WhatsApp/SMS DMs are a planned per-user add-on.
 
 ## Choosing a state
 

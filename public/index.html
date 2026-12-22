@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WasteCore Outreach</title>
+<title>Outreach</title>
 <style>
   :root { --g:#1f7a3f; --g2:#e8f4ec; --bd:#e3e6e8; --mut:#6b7378; --red:#b42318; }
   * { box-sizing:border-box }
@@ -43,11 +43,26 @@
   .chip-active { background:#fff4d6; color:#8a5a00; border:1px solid #f0d58a; border-radius:20px; padding:3px 10px; font-size:13px }
   .chip-active button { background:none; border:0; color:#8a5a00; padding:0 0 0 6px; font-weight:700 }
   .chips label { background:#f1f3f4; padding:3px 8px; border-radius:20px; font-size:12px; cursor:pointer }
+  header a.navlink { color:#fff; font-weight:600; text-decoration:none; opacity:.95 }
+  header .acct { margin-left:auto; display:flex; gap:14px; align-items:center; font-size:14px }
+  .notice { background:#fff8e6; border:1px solid #f0d58a; color:#6b4e00; border-radius:10px; padding:12px 14px; margin-bottom:16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+  .notice a { color:#1f7a3f; font-weight:600 }
+  .notice.go { background:#e8f4ec; border-color:#bfe0cb; color:#1b1f22 }
+  .quota { display:flex; gap:18px; flex-wrap:wrap; align-items:center }
+  .quota b { font-weight:700 }
+  .upg { background:#1f7a3f; color:#fff; border:0; border-radius:8px; padding:7px 12px; font-weight:700; cursor:pointer }
 </style>
 </head>
 <body>
-<header><h1>WasteCore Outreach</h1><span>Business prospecting across Nigeria</span><a href="/add.html" style="margin-left:auto;color:#fff;font-weight:600">＋ Quick add (phone)</a></header>
+<header><h1>Outreach</h1><span>Find &amp; email business leads</span>
+  <nav class="acct">
+    <a class="navlink" href="/add.html">＋ Quick add</a>
+    <a class="navlink" href="/settings.html">⚙ Settings</a>
+    <span id="acctEmail" style="opacity:.85"></span>
+    <a class="navlink" href="#" onclick="logout();return false">Log out</a>
+  </nav></header>
 <main>
+  <div id="notice"></div>
   <div class="cards" id="cards"></div>
 
   <div id="banner"></div>
@@ -71,16 +86,15 @@
         <input type="file" id="csvfile" accept=".csv,text/csv" style="display:none" onchange="importCsv(this)"><button class="sec" onclick="$('csvfile').click()">Import CSV</button>
         <small style="color:var(--mut)">Columns: name, category, state, city, phone, email, website, address (rows without a state go to the state picked above)</small>
       </div>
-      <h3 style="margin-top:16px">2 · Send</h3>
+      <h3 style="margin-top:16px">2 · Send cold emails</h3>
       <div class="row">
-        <select id="sarea" title="Which businesses to message"></select>
-        <select id="channel"></select>
-        <select id="step"><option value="1">First message</option><option value="2">Follow-up (email)</option></select>
+        <select id="sarea" title="Which businesses to email"></select>
+        <select id="step"><option value="1">First email</option><option value="2">Follow-up</option></select>
         <input id="limit" type="number" placeholder="Limit" style="width:90px">
         <label><input type="checkbox" id="live"> <span class="live">Send for real</span></label>
         <button onclick="send()">Run</button>
       </div>
-      <small style="color:var(--mut)">Unticked = preview only. Selected categories above also filter sending. Daily limits apply.</small>
+      <small style="color:var(--mut)">Unticked = preview only. Only businesses with an email are contacted. Edit your message under <a href="/settings.html">Settings</a>. A daily limit protects your sending reputation.</small>
     </div>
     <div class="panel"><h3>Activity</h3><pre id="log">Idle.</pre></div>
   </div>
@@ -118,6 +132,7 @@ let timer;
 
 async function api(url, opts = {}) {
   const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (r.status === 401) { location.href = '/login'; throw new Error('Please log in'); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || r.status);
   return d;
@@ -125,17 +140,42 @@ async function api(url, opts = {}) {
 
 async function loadStats() {
   const s = await api('/api/stats');
-  renderEngagement((s.engagement || []).filter(r => CHANNELS.includes(r.channel)));
+  renderEngagement((s.engagement || []).filter(r => r.channel === 'email'));
+  renderNotice(s.quota);
   const sent = ch => s.sent.filter(x => x.channel === ch).reduce((a, x) => a + x.n, 0);
   const st = k => (s.by_status.find(x => x.status === k) || {}).n || 0;
   $('cards').innerHTML = [
     ['Businesses', s.businesses], ['With email', s.with_email], ['With phone', s.with_phone],
     ['Emails sent', sent('email'), `${s.sent_today.email} today`],
-    ...(CHANNELS.includes('whatsapp') ? [['WhatsApp sent', sent('whatsapp'), `${s.sent_today.whatsapp} today`]] : []),
-    ['SMS sent', sent('sms'), `${s.sent_today.sms} today`], ['Replied / interested', st('replied') + st('interested')],
+    ['Replied / interested', st('replied') + st('interested')],
     ['Customers', st('customer')], ['Opted out', s.opted_out],
   ].map(([l, v, sub]) => `<div class="card"><small>${l}</small><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`).join('');
 }
+
+let ME = null;
+async function loadMe() {
+  const d = await api('/api/me');
+  ME = d;
+  $('acctEmail').textContent = d.user.email;
+  renderNotice(d.quota);
+}
+function renderNotice(q) {
+  const parts = [];
+  if (ME && !ME.emailReady) parts.push(`<div class="notice">✉️ Email isn't set up yet — <a href="/settings.html">add your email details</a> so you can send. You can still find and collect leads now.</div>`);
+  if (q && !q.pro) {
+    const low = q.leads.left <= 10 || q.emails.left <= 5;
+    parts.push(`<div class="notice${low ? '' : ' go'}"><div class="quota">
+      <span>Free plan · <b>${q.leads.used}/${q.leads.limit}</b> leads${q.leads.left <= 0 ? ' (full)' : ` (${q.leads.left} left)`}</span>
+      <span><b>${q.emails.used}/${q.emails.limit}</b> emails sent${q.emails.left <= 0 ? ' (used up)' : ` (${q.emails.left} left)`}</span>
+      <button class="upg" onclick="upgrade()">Upgrade</button></div></div>`);
+  }
+  $('notice').innerHTML = parts.join('');
+}
+async function upgrade() {
+  const d = await api('/api/upgrade', { method: 'POST', body: '{}' });
+  alert(d.message || 'Thanks!');
+}
+async function logout() { await api('/api/logout', { method: 'POST', body: '{}' }); location.href = '/login'; }
 
 const ICON = { email: '✉️', whatsapp: '💬', sms: '📱' };
 const when = d => d ? new Date(d.replace(' ', 'T') + 'Z').toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -288,10 +328,11 @@ async function job(name, body) {
 }
 function send() {
   const live = $('live').checked;
-  if (live && !confirm(`Send real ${$('channel').value} messages now?`)) return;
+  if (live && ME && !ME.emailReady) { alert('Add your email details under Settings before sending.'); location.href = '/settings.html'; return; }
+  if (live && !confirm('Send real emails now?')) return;
   const [state = '', city = ''] = ($('sarea').value || '').split('|');
-  if (live && !state && !confirm('This will message businesses in ALL states. Continue?')) return;
-  job('send', { state, city, channel: $('channel').value, step: $('step').value, limit: $('limit').value || undefined, only: selCats(), live });
+  if (live && !state && !confirm('This will email businesses in ALL areas. Continue?')) return;
+  job('send', { state, city, step: $('step').value, limit: $('limit').value || undefined, only: selCats(), live });
 }
 let LAST_RUNNING = false, POLLED_ONCE = false;
 async function poll() {
@@ -309,14 +350,6 @@ async function poll() {
   }
   if (j.running) LAST_RUNNING = true;
   POLLED_ONCE = true;
-}
-
-let CHANNELS = ['email', 'sms'];
-async function loadChannels() {
-  CHANNELS = await api('/api/channels');
-  const names = { email: 'Email', sms: 'SMS', whatsapp: 'WhatsApp' };
-  $('channel').innerHTML = CHANNELS.map(c => `<option value="${c}">${names[c] || c}</option>`).join('');
-  if (!CHANNELS.includes('whatsapp')) $('fhas').querySelector('option[value="whatsapp"]')?.remove();
 }
 
 // ---- Locations ----
@@ -352,12 +385,13 @@ function findLoc() {
   return loc;
 }
 
-checkStorage();
-loadChannels().then(async () => {
+(async () => {
+  await loadMe();
+  checkStorage();
   await loadCats(); loadSources();
   await loadLocations(); await loadHistory();
   restoreFilters(); loadStats(); load(); poll();
-});
+})();
 setInterval(() => { if (document.visibilityState === 'visible') { loadStats(); load(); } }, 30000);
 </script>
 </body>

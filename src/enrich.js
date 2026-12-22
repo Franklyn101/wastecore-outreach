@@ -64,9 +64,9 @@ async function findEmail(website) {
   return pickBest([...all], website);
 }
 
-async function enrichAll({ limit = 500 } = {}) {
+async function enrichAll({ userId, limit = 500 } = {}) {
   const rows = db.prepare(`SELECT id, name, website FROM businesses
-    WHERE website IS NOT NULL AND email IS NULL AND enriched_at IS NULL LIMIT ?`).all(limit);
+    WHERE user_id = ? AND website IS NOT NULL AND email IS NULL AND enriched_at IS NULL LIMIT ?`).all(userId, limit);
   let found = 0;
   for (const b of rows) {
     const email = await findEmail(b.website);

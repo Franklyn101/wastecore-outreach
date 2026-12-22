@@ -1,41 +1,52 @@
 require('dotenv').config({ quiet: true });
 const express = require('express');
 const path = require('path');
-const { db, stats, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness, startSearch, finishSearch, storageInfo } = require('./src/db');
+const D = require('./src/db');
+const { db, optOut, trackOpen, trackClick, trackProviderStatus, upsertBusiness } = D;
 const { normalizeNG, isMobileNG } = require('./src/phone');
 const { STATES, findState } = require('./src/locations');
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 
-// ---------- Public routes (no password) ----------
-const unsubPage = msg => `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+// ---------------- Cookies & sessions ----------------
+function parseCookies(req) {
+  return Object.fromEntries((req.headers.cookie || '').split(';').map(c => {
+    const i = c.indexOf('='); return i < 0 ? null : [c.slice(0, i).trim(), decodeURIComponent(c.slice(i + 1).trim())];
+  }).filter(Boolean));
+}
+function setSessionCookie(req, res, token) {
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 60 * 24 * 30}${secure ? '; Secure' : ''}`);
+}
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+}
+const currentUser = req => D.getSessionUser(parseCookies(req).sid);
+
+// ---------------- Public: tracking, unsubscribe, webhooks ----------------
+const page = (title, msg) => `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <body style="font-family:Arial;max-width:480px;margin:60px auto;padding:0 20px;text-align:center">
-<h2>WasteCore</h2><p>${msg}</p></body>`;
+<h2>${title}</h2><p>${msg}</p></body>`;
 
 app.get('/unsubscribe', (req, res) => {
   const n = req.query.t ? optOut({ token: String(req.query.t) }) : 0;
-  res.send(unsubPage(n ? "You've been unsubscribed. We won't contact you again." : 'This link is invalid or already used.'));
+  res.send(page('Unsubscribe', n ? "You've been unsubscribed. You won't be contacted again." : 'This link is invalid or already used.'));
 });
-// One-click unsubscribe from Gmail/Yahoo (List-Unsubscribe-Post)
-app.post('/unsubscribe', (req, res) => {
-  if (req.query.t) optOut({ token: String(req.query.t) });
-  res.sendStatus(200);
-});
+app.post('/unsubscribe', (req, res) => { if (req.query.t) optOut({ token: String(req.query.t) }); res.sendStatus(200); });
 
-// ---------- Tracking ----------
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 app.get('/o/:t.gif', (req, res) => {
   try { trackOpen(req.params.t); } catch (e) { console.error('open track:', e.message); }
-  res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, no-cache, must-revalidate, private', Pragma: 'no-cache' }).send(PIXEL);
+  res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, no-cache, must-revalidate, private' }).send(PIXEL);
 });
 app.get('/c/:t', (req, res) => {
-  try { trackClick(req.params.t); } catch (e) { console.error('click track:', e.message); }
-  res.redirect(302, process.env.CLICK_DESTINATION || 'https://wastecore.com.ng');
+  let dest = process.env.CLICK_DESTINATION || '';
+  try { const m = trackClick(req.params.t); if (!dest && m) dest = db.prepare('SELECT website FROM businesses b JOIN messages msg ON msg.business_id=b.id WHERE msg.track_token=?').get(req.params.t)?.website || ''; } catch (e) { console.error('click track:', e.message); }
+  res.redirect(302, dest || 'https://www.google.com');
 });
-
-// Termii delivery reports (set this URL as the webhook in your Termii dashboard)
 app.post('/webhooks/termii', (req, res) => {
   if (process.env.TERMII_WEBHOOK_SECRET && req.query.secret !== process.env.TERMII_WEBHOOK_SECRET) return res.sendStatus(403);
   const b = req.body || {};
@@ -43,49 +54,110 @@ app.post('/webhooks/termii', (req, res) => {
   res.sendStatus(200);
 });
 
-// WhatsApp Cloud API webhook: verification + incoming replies + delivered/read receipts
-app.get('/webhooks/whatsapp', (req, res) => {
-  if (req.query['hub.verify_token'] === process.env.WA_VERIFY_TOKEN) return res.send(req.query['hub.challenge']);
-  res.sendStatus(403);
+// ---------------- Auth API (public) ----------------
+app.post('/api/signup', (req, res) => {
+  try {
+    const { email, password, name } = req.body || {};
+    const user = D.createUser({ email, password, name });
+    setSessionCookie(req, res, D.createSession(user.id));
+    res.json({ ok: true, user });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
-app.post('/webhooks/whatsapp', (req, res) => {
-  const values = req.body?.entry?.flatMap(e => e.changes?.map(c => c.value) || []) || [];
-  for (const st of values.flatMap(v => v?.statuses || [])) {
-    // st.status is sent | delivered | read | failed
-    trackProviderStatus(st.id, st.status, st.errors?.[0]?.title);
-  }
-  const msgs = values.flatMap(v => v?.messages || []);
-  for (const m of msgs) {
-    const phone = normalizeNG(m.from);
-    const text = (m.text?.body || m.button?.text || '').trim().toLowerCase();
-    if (/^(stop|unsubscribe|no|remove)/.test(text)) optOut({ phone });
-    else db.prepare(`UPDATE businesses SET status = 'replied' WHERE (whatsapp = ? OR phone = ?) AND status IN ('new','contacted')`).run(phone, phone);
-  }
-  res.sendStatus(200);
+app.post('/api/login', (req, res) => {
+  const { email, password } = req.body || {};
+  const user = D.verifyLogin(email, password);
+  if (!user) return res.status(401).json({ error: 'Wrong email or password' });
+  setSessionCookie(req, res, D.createSession(user.id));
+  res.json({ ok: true, user });
 });
+app.post('/api/logout', (req, res) => { D.destroySession(parseCookies(req).sid); clearSessionCookie(res); res.json({ ok: true }); });
 
-// ---------- Dashboard (password protected) ----------
+// ---------------- Login / signup pages (public) ----------------
+const AUTH_PAGE = mode => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${mode === 'signup' ? 'Create account' : 'Log in'} · Outreach</title>
+<style>body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f6f7f8;color:#1b1f22;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.box{background:#fff;border:1px solid #e3e6e8;border-radius:14px;padding:28px;width:340px;max-width:92vw}
+h1{font-size:20px;margin:0 0 4px}.sub{color:#6b7378;margin:0 0 18px;font-size:14px}
+label{display:block;font-size:13px;color:#555;margin:12px 0 4px}input{width:100%;box-sizing:border-box;padding:11px;border:1px solid #d6dadd;border-radius:9px;font:inherit}
+button{width:100%;margin-top:18px;padding:12px;border:0;border-radius:10px;background:#1f7a3f;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.alt{text-align:center;margin-top:14px;font-size:14px}a{color:#1f7a3f}.err{color:#b42318;font-size:14px;margin-top:10px;min-height:18px}</style></head>
+<body><form class="box" id="f">
+<h1>${mode === 'signup' ? 'Create your account' : 'Welcome back'}</h1>
+<p class="sub">${mode === 'signup' ? 'Start finding and emailing business leads.' : 'Log in to your outreach dashboard.'}</p>
+${mode === 'signup' ? '<label>Your name</label><input name="name" autocomplete="name">' : ''}
+<label>Email</label><input name="email" type="email" autocomplete="email" required>
+<label>Password</label><input name="password" type="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" required ${mode === 'signup' ? 'minlength="8"' : ''}>
+<button>${mode === 'signup' ? 'Create account' : 'Log in'}</button>
+<div class="err" id="err"></div>
+<div class="alt">${mode === 'signup' ? 'Already have an account? <a href="/login">Log in</a>' : "New here? <a href='/signup'>Create an account</a>"}</div>
+</form><script>
+const f=document.getElementById('f'),err=document.getElementById('err');
+f.onsubmit=async e=>{e.preventDefault();err.textContent='';
+ const body=Object.fromEntries(new FormData(f));
+ const r=await fetch('/api/${mode === 'signup' ? 'signup' : 'login'}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(r.ok)location.href='/';else err.textContent=d.error||'Something went wrong';};
+</script></body></html>`;
+app.get('/login', (req, res) => res.type('html').send(AUTH_PAGE('login')));
+app.get('/signup', (req, res) => res.type('html').send(AUTH_PAGE('signup')));
+
+// ---------------- Auth gate ----------------
 app.use((req, res, next) => {
-  const pass = process.env.DASHBOARD_PASSWORD;
-  if (!pass) return next();
-  const [, b64] = (req.headers.authorization || '').split(' ');
-  const [, p] = Buffer.from(b64 || '', 'base64').toString().split(':');
-  if (p === pass) return next();
-  res.set('WWW-Authenticate', 'Basic realm="WasteCore Outreach"').sendStatus(401);
+  const user = currentUser(req);
+  if (user) { req.user = user; return next(); }
+  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Please log in', login: true });
+  res.redirect('/login');
 });
 
-// Don't let browsers cache the dashboard itself, so a redeploy always loads the new version.
+// From here on, req.user is set and every query is scoped to req.user.id
 app.use(express.static(path.join(__dirname, 'public'), {
-  setHeaders: (res, filePath) => {
-    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-  },
+  setHeaders: (res, filePath) => { if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate'); },
 }));
 
-app.get('/api/stats', (req, res) => res.json(stats()));
+app.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id) }));
+app.get('/api/stats', (req, res) => res.json(D.stats(req.user.id)));
 
+// ---------------- Settings ----------------
+app.get('/api/settings', (req, res) => {
+  const s = D.getSettings(req.user.id);
+  res.json({ ...s, smtp_pass: s.smtp_pass ? '********' : '', has_pass: !!s.smtp_pass });
+});
+app.post('/api/settings', (req, res) => {
+  const b = { ...req.body };
+  if (b.smtp_pass === '********') delete b.smtp_pass; // unchanged placeholder
+  if (b.email_from && !/^[^@\s]+@[^@\s]+\.[^@\s]+$|<[^@\s]+@[^@\s]+>/.test(b.email_from))
+    return res.status(400).json({ error: 'Email "from" should be an address like you@yourdomain.com' });
+  D.saveSettings(req.user.id, b);
+  res.json({ ok: true });
+});
+app.post('/api/settings/test', async (req, res) => {
+  try { await require('./src/senders').verifySmtp(D.getSettings(req.user.id)); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/settings/preview', (req, res) => {
+  const s = D.getSettings(req.user.id);
+  res.json({ first: require('./src/templates').preview(s, 1), follow: require('./src/templates').preview(s, 2) });
+});
+
+// ---------------- Upgrade (payment comes later) ----------------
+app.post('/api/upgrade', (req, res) => {
+  // Placeholder: records interest. Real payment (Paystack/Flutterwave) is the next step.
+  res.json({ ok: true, message: 'Thanks! Paid plans are coming soon. For now, contact the admin to lift your limits.' });
+});
+// Admin: set a user's plan (admin account only)
+app.post('/api/admin/plan', (req, res) => {
+  if (!req.user.is_admin) return res.status(403).json({ error: 'Admins only' });
+  const { email, plan } = req.body || {};
+  const u = db.prepare('SELECT id FROM users WHERE email = ?').get(String(email || '').toLowerCase());
+  if (!u) return res.status(404).json({ error: 'No such user' });
+  D.setPlan(u.id, plan === 'pro' ? 'pro' : 'free');
+  res.json({ ok: true });
+});
+
+// ---------------- Leads ----------------
 app.get('/api/businesses', (req, res) => {
   const { q = '', category = '', status = '', has = '', state = '', city = '', search = '' } = req.query;
-  const where = ['1=1'], args = [];
+  const where = ['b.user_id = ?'], args = [req.user.id];
   if (q) { where.push('(name LIKE ? OR address LIKE ? OR email LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   if (category) { where.push('category = ?'); args.push(category); }
   if (search) { where.push('b.id IN (SELECT business_id FROM search_results WHERE search_id = ?)'); args.push(Number(search)); }
@@ -106,12 +178,13 @@ app.get('/api/businesses', (req, res) => {
 });
 
 app.patch('/api/businesses/:id', (req, res) => {
+  const own = db.prepare('SELECT id FROM businesses WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!own) return res.status(404).json({ error: 'Not found' });
   const allowed = ['status', 'notes', 'email', 'phone', 'whatsapp', 'opted_out', 'category', 'state', 'city'];
   const body = { ...req.body };
   if ('phone' in body) {
-    const raw = body.phone;
-    body.phone = normalizeNG(raw);
-    if (raw && !body.phone) return res.status(400).json({ error: 'That phone number does not look Nigerian (need 11 digits, e.g. 0803 123 4567)' });
+    const raw = body.phone; body.phone = normalizeNG(raw);
+    if (raw && !body.phone) return res.status(400).json({ error: 'That phone number does not look Nigerian (11 digits, e.g. 0803 123 4567)' });
     if (!('whatsapp' in body)) body.whatsapp = isMobileNG(body.phone) ? body.phone : null;
   } else if ('whatsapp' in body) body.whatsapp = normalizeNG(body.whatsapp);
   if ('email' in body) {
@@ -120,43 +193,47 @@ app.patch('/api/businesses/:id', (req, res) => {
   }
   const sets = Object.keys(body).filter(k => allowed.includes(k));
   if (!sets.length) return res.status(400).json({ error: 'nothing to update' });
-  db.prepare(`UPDATE businesses SET ${sets.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...sets.map(k => body[k]), req.params.id);
+  db.prepare(`UPDATE businesses SET ${sets.map(k => `${k} = ?`).join(', ')} WHERE id = ? AND user_id = ?`).run(...sets.map(k => body[k]), req.params.id, req.user.id);
   res.json({ ok: true, phone: body.phone, email: body.email });
 });
 
-// Quick add (used by /add.html on your phone)
+// Quick add
 app.post('/api/businesses', (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Business name is required' });
+  const ql = D.quota(req.user.id);
+  if (!ql.pro && ql.leads.left <= 0) return res.status(402).json({ error: `Free plan limit of ${ql.leads.limit} leads reached. Upgrade to add more.`, upgrade: true });
   const phone = normalizeNG(b.phone);
-  if (b.phone && !phone) return res.status(400).json({ error: 'That phone number does not look Nigerian (need 11 digits, e.g. 0803 123 4567)' });
+  if (b.phone && !phone) return res.status(400).json({ error: 'That phone number does not look Nigerian (11 digits, e.g. 0803 123 4567)' });
   const email = String(b.email || '').trim().toLowerCase() || null;
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'That email address does not look right' });
   const r = upsertBusiness({
     name, category: b.category || 'small_business', phone, whatsapp: isMobileNG(phone) ? phone : null,
     email, address: String(b.address || '').trim() || null, website: String(b.website || '').trim() || null,
     state: findState(b.state)?.name || null, city: String(b.city || '').trim() || null,
-  });
-  if (b.notes) db.prepare("UPDATE businesses SET notes = TRIM(IFNULL(notes,'') || ' ' || ?) WHERE id = ?").run(String(b.notes), r.id);
-  const today = db.prepare("SELECT COUNT(*) n FROM businesses WHERE date(created_at) = date('now')").get().n;
+  }, req.user.id);
+  if (b.notes) db.prepare("UPDATE businesses SET notes = TRIM(IFNULL(notes,'') || ' ' || ?) WHERE id = ? AND user_id = ?").run(String(b.notes), r.id, req.user.id);
+  const today = db.prepare("SELECT COUNT(*) n FROM businesses WHERE user_id = ? AND date(created_at) = date('now')").get(req.user.id).n;
   res.json({ ok: true, id: r.id, inserted: r.inserted, added_today: today });
 });
 
 app.post('/api/import', express.text({ type: '*/*', limit: '5mb' }), (req, res) => {
   const state = findState(req.query.state)?.name, city = req.query.city || null;
-  const sid = startSearch({ source: 'csv', state, city, label: String(req.query.file || 'CSV import').slice(0, 80) });
+  const ql = D.quota(req.user.id);
+  const maxNew = ql.pro ? Infinity : ql.leads.left;
+  const sid = D.startSearch(req.user.id, { source: 'csv', state, city, label: String(req.query.file || 'CSV import').slice(0, 80) });
   try {
-    const r = require('./src/csv').importCsvText(String(req.body || ''), { state, city });
-    finishSearch(sid);
+    const r = require('./src/csv').importCsvText(String(req.body || ''), { state, city, userId: req.user.id, searchId: sid, maxNew });
+    D.finishSearch(sid);
     res.json({ ...r, search_id: sid });
-  } catch (e) { finishSearch(sid, { error: e.message }); res.status(400).json({ error: e.message }); }
+  } catch (e) { D.finishSearch(sid, { error: e.message }); res.status(400).json({ error: e.message }); }
 });
 
 app.get('/api/locations', (req, res) => res.json({
-  default: findState(process.env.DEFAULT_STATE || 'Bayelsa')?.name,
+  default: findState(process.env.DEFAULT_STATE || 'Lagos')?.name,
   states: STATES.map(s => ({ name: s.name, cities: s.cities.map(c => c.name) })),
-  have: db.prepare('SELECT state, city, COUNT(*) n FROM businesses GROUP BY state, city ORDER BY state, city').all(),
+  have: db.prepare('SELECT state, city, COUNT(*) n FROM businesses WHERE user_id = ? GROUP BY state, city ORDER BY state, city').all(req.user.id),
 }));
 
 app.get('/api/sources', (req, res) => res.json({
@@ -167,67 +244,66 @@ app.get('/api/sources', (req, res) => res.json({
 
 app.get('/api/export.csv', (req, res) => {
   const { search, state, city } = req.query;
-  const name = search ? `wastecore-search-${search}.csv` : state ? `wastecore-${[state, city].filter(Boolean).join('-').replace(/\s+/g, '-')}.csv` : 'wastecore-leads.csv';
-  res.type('text/csv').attachment(name).send(require('./src/csv').exportCsv({ search, state, city }));
+  const name = search ? `leads-search-${search}.csv` : state ? `leads-${[state, city].filter(Boolean).join('-').replace(/\s+/g, '-')}.csv` : 'leads.csv';
+  res.type('text/csv').attachment(name).send(require('./src/csv').exportCsv(req.user.id, { search, state, city }));
 });
 
 app.get('/api/searches', (req, res) => {
   res.json(db.prepare(`SELECT s.*,
       (SELECT COUNT(*) FROM search_results r JOIN businesses b ON b.id = r.business_id WHERE r.search_id = s.id AND b.phone IS NOT NULL) AS with_phone,
       (SELECT COUNT(*) FROM search_results r JOIN businesses b ON b.id = r.business_id WHERE r.search_id = s.id AND b.email IS NOT NULL) AS with_email
-    FROM searches s ORDER BY s.id DESC LIMIT 200`).all());
+    FROM searches s WHERE s.user_id = ? ORDER BY s.id DESC LIMIT 200`).all(req.user.id));
 });
-// Removes the search from history only — the businesses stay in your leads
 app.delete('/api/searches/:id', (req, res) => {
+  const own = db.prepare('SELECT id FROM searches WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!own) return res.status(404).json({ error: 'Not found' });
   db.prepare('DELETE FROM search_results WHERE search_id = ?').run(req.params.id);
   db.prepare('DELETE FROM searches WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
-app.get('/api/health', (req, res) => res.json(storageInfo()));
+app.get('/api/health', (req, res) => res.json(D.storageInfo()));
 
-// Background jobs: one at a time, log streamed by polling
-let job = { running: false, name: null, log: [] };
-const startJob = (name, fn) => {
+// ---------------- Background jobs (one at a time across the platform) ----------------
+let job = { running: false, name: null, userId: null, log: [] };
+function startJob(name, userId, fn) {
   if (job.running) return false;
-  job = { running: true, name, log: [`▶ ${name} started ${new Date().toLocaleTimeString()}`] };
+  job = { running: true, name, userId, log: [`▶ ${name} started ${new Date().toLocaleTimeString()}`] };
   const log = (...a) => { job.log.push(a.join(' ')); if (job.log.length > 2000) job.log.shift(); };
   const origLog = console.log; console.log = log;
-  fn(log)
-    .then(r => log('✔ done', JSON.stringify(r)))
-    .catch(e => log('✖ error:', e.message))
+  fn(log).then(r => log('✔ done', JSON.stringify(r))).catch(e => log('✖ error:', e.message))
     .finally(() => { console.log = origLog; job.running = false; });
   return true;
-};
-
-// Run a search and save it (with its results) to the search history
-async function recorded(source, b, fn) {
-  const sid = startSearch({ source, state: findState(b.state)?.name || b.state, city: b.city, categories: b.only });
-  try { const r = await fn(); finishSearch(sid); return { ...r, search_id: sid }; }
-  catch (e) { finishSearch(sid, { error: e.message }); throw e; }
 }
-
+async function recorded(userId, source, b, fn) {
+  const ql = D.quota(userId);
+  const maxNew = ql.pro ? Infinity : ql.leads.left;
+  if (maxNew <= 0) { const sid = D.startSearch(userId, { source, state: b.state, city: b.city, categories: b.only }); D.finishSearch(sid); return { quota_reached: true, inserted: 0, search_id: sid, note: 'Free lead limit reached — upgrade to find more.' }; }
+  const sid = D.startSearch(userId, { source, state: findState(b.state)?.name || b.state, city: b.city, categories: b.only });
+  try { const r = await fn(sid, maxNew); D.finishSearch(sid); return { ...r, search_id: sid }; }
+  catch (e) { D.finishSearch(sid, { error: e.message }); throw e; }
+}
 app.post('/api/jobs/:name', (req, res) => {
-  const { name } = req.params;
-  const b = req.body || {};
+  const { name } = req.params, b = req.body || {}, userId = req.user.id;
+  const only = b.only?.length ? b.only : undefined;
   const fns = {
-    discover: () => recorded('google', b, () => require('./src/places').discover({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city })),
-    osm: () => recorded('osm', b, () => require('./src/osm').discoverOSM({ only: b.only?.length ? b.only : undefined, state: b.state, city: b.city })),
-    enrich: () => require('./src/enrich').enrichAll({ limit: Number(b.limit) || 500 }),
+    discover: () => recorded(userId, 'google', b, (searchId, maxNew) => require('./src/places').discover({ only, state: b.state, city: b.city, userId, searchId, maxNew })),
+    osm: () => recorded(userId, 'osm', b, (searchId, maxNew) => require('./src/osm').discoverOSM({ only, state: b.state, city: b.city, userId, searchId, maxNew })),
+    enrich: () => require('./src/enrich').enrichAll({ userId, limit: Number(b.limit) || 500 }),
     send: log => require('./src/campaign').run({
-      channel: b.channel, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,
-      categories: b.only?.length ? b.only : undefined, state: b.state || undefined, city: b.city || undefined,
-      dryRun: b.live !== true, log,
+      userId, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,
+      categories: only, state: b.state || undefined, city: b.city || undefined, dryRun: b.live !== true, log,
     }),
   };
   if (!fns[name]) return res.status(404).json({ error: 'unknown job' });
-  if (!startJob(name, fns[name])) return res.status(409).json({ error: `"${job.name}" is still running` });
+  if (!startJob(name, userId, fns[name])) {
+    return res.status(409).json({ error: job.userId === userId ? `"${job.name}" is still running` : 'The server is busy with another search — try again in a moment.' });
+  }
   res.json({ ok: true });
 });
-app.get('/api/jobs', (req, res) => res.json(job));
+app.get('/api/jobs', (req, res) => res.json(job.userId === req.user.id ? job : { running: false, name: null, log: [] }));
 
-app.get('/api/channels', (req, res) => res.json(require('./src/campaign').enabledChannels()));
 app.get('/api/categories', (req, res) => res.json(Object.keys(require('./src/categories'))));
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`WasteCore Outreach dashboard → http://localhost:${PORT}`));
+app.listen(PORT, () => console.log(`Outreach app → http://localhost:${PORT}`));
