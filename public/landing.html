@@ -10,99 +10,106 @@
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root{
-    --ink:#2b2d31; --paper:#ffffff; --mist:#f4f4f6; --line:#d9dadc;
-    --yellow:#ffc93c; --yellow-deep:#e3ab1f; --muted:#6b6e76;
+    /* Charcoal dominates; silver carries text and detail; yellow is the accent */
+    --ink:#2b2d31;        /* charcoal — the primary surface */
+    --ink-2:#34373d;      /* raised charcoal — cards, alt sections */
+    --ink-3:#3d4047;      /* nested charcoal — wells, chips */
+    --silver:#d9dadc;     /* silver — body text, lines, detail */
+    --dim:rgba(217,218,220,.60);  /* silver, dimmed — secondary text */
+    --line:rgba(217,218,220,.15); /* silver hairline */
+    --white:#f7f8f9;      /* headings */
+    --yellow:#ffc93c; --yellow-deep:#e3ab1f;
     --maxw:1120px;
   }
   *{box-sizing:border-box}
   html{scroll-behavior:smooth}
-  body{margin:0;background:var(--paper);color:var(--ink);
+  body{margin:0;background:var(--ink);color:var(--silver);
     font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:17px;line-height:1.6;-webkit-font-smoothing:antialiased}
-  h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:700}
+  h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:700;color:var(--white)}
   a{color:inherit}
   .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
   .btn{display:inline-flex;align-items:center;gap:8px;font-family:"Space Grotesk",sans-serif;font-weight:600;
     font-size:16px;padding:12px 20px;border-radius:9px;text-decoration:none;border:1.5px solid transparent;cursor:pointer}
   .btn-primary{background:var(--yellow);color:var(--ink)}
   .btn-primary:hover{background:var(--yellow-deep)}
-  .btn-ghost{color:var(--ink);border-color:var(--line);background:#fff}
-  .btn-ghost:hover{border-color:var(--ink)}
+  .btn-ghost{color:var(--silver);border-color:var(--line);background:transparent}
+  .btn-ghost:hover{border-color:var(--silver)}
   .ic{width:20px;height:20px;flex:none;stroke:currentColor;stroke-width:1.75;fill:none;stroke-linecap:round;stroke-linejoin:round}
 
   /* Nav */
-  nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  nav{position:sticky;top:0;z-index:20;background:rgba(43,45,49,.82);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
   nav .wrap{display:flex;align-items:center;gap:20px;height:64px}
-  .brand{display:flex;align-items:center;gap:10px;font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:19px;letter-spacing:-.02em}
+  .brand{display:flex;align-items:center;gap:10px;font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:19px;letter-spacing:-.02em;color:var(--white)}
   .brand .mark{width:30px;height:30px;border-radius:8px;background:var(--yellow);display:grid;place-items:center;color:var(--ink)}
   .brand .mark .ic{width:18px;height:18px;stroke-width:2}
   nav .sp{flex:1}
   nav .links{display:flex;gap:10px;align-items:center}
-  nav a.text{font-weight:500;text-decoration:none;color:var(--muted);padding:8px 10px}
-  nav a.text:hover{color:var(--ink)}
+  nav a.text{font-weight:500;text-decoration:none;color:var(--dim);padding:8px 10px}
+  nav a.text:hover{color:var(--white)}
   @media(max-width:620px){nav .links a.text{display:none}}
 
   /* Hero */
   .hero{padding:72px 0 40px}
   .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
   @media(max-width:860px){.hero-grid{grid-template-columns:1fr;gap:40px}.hero{padding:48px 0 24px}}
-  .tag{display:inline-flex;align-items:center;gap:8px;color:var(--ink);background:var(--mist);
+  .tag{display:inline-flex;align-items:center;gap:8px;color:var(--silver);background:var(--ink-2);
     border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:14px;font-weight:500;margin-bottom:22px}
   .hero h1{font-size:clamp(36px,5.2vw,60px)}
-  .hero p.lead{font-size:20px;color:var(--muted);max-width:33ch;margin:20px 0 30px}
+  .hero p.lead{font-size:20px;color:var(--dim);max-width:33ch;margin:20px 0 30px}
   .cta-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-  .cta-note{color:var(--muted);font-size:14.5px;margin-top:14px}
+  .cta-note{color:var(--dim);font-size:14.5px;margin-top:14px}
 
   /* Hero flow card — the product in four moves */
-  .flow{background:#fff;border:1px solid var(--line);border-radius:16px;padding:10px;box-shadow:0 24px 48px -28px rgba(17,35,26,.28)}
-  .flow-inner{background:var(--mist);border-radius:11px;padding:20px}
-  .step{display:flex;gap:14px;align-items:flex-start;padding:14px;background:#fff;border:1px solid var(--line);border-radius:11px;position:relative}
+  .flow{background:var(--ink-2);border:1px solid var(--line);border-radius:16px;padding:10px;box-shadow:0 24px 48px -24px rgba(0,0,0,.6)}
+  .flow-inner{background:var(--ink);border-radius:11px;padding:20px}
+  .step{display:flex;gap:14px;align-items:flex-start;padding:14px;background:var(--ink-2);border:1px solid var(--line);border-radius:11px;position:relative}
   .step + .step{margin-top:10px}
-  .step .dot{width:40px;height:40px;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--mist);color:var(--ink)}
-  .step h4{font-family:"Space Grotesk",sans-serif;font-size:16px;margin:0 0 2px;font-weight:600}
-  .step p{margin:0;font-size:14px;color:var(--muted);line-height:1.45}
+  .step .dot{width:40px;height:40px;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--ink-3);color:var(--silver)}
+  .step h4{font-family:"Space Grotesk",sans-serif;font-size:16px;margin:0 0 2px;font-weight:600;color:var(--white)}
+  .step p{margin:0;font-size:14px;color:var(--dim);line-height:1.45}
   .step.track .dot{background:var(--yellow);color:var(--ink)}
   .rail{height:14px;margin-left:33px;border-left:2px dotted var(--line)}
-  .pulse{margin-left:auto;align-self:center;font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px}
-  .pulse .ic{width:15px;height:15px;stroke-width:2}
+  .pulse{margin-left:auto;align-self:center;font-size:12.5px;font-weight:600;color:var(--silver);display:flex;align-items:center;gap:6px}
+  .pulse .ic{width:15px;height:15px;stroke-width:2;color:var(--yellow)}
 
   /* Sections */
   section.band{padding:76px 0;border-top:1px solid var(--line)}
-  .band.mist{background:var(--mist)}
+  .band.mist{background:var(--ink-2)}
   .sec-head{max-width:60ch;margin-bottom:40px}
   .sec-head h2{font-size:clamp(27px,3.6vw,38px)}
-  .sec-head p{color:var(--muted);font-size:18px;margin:14px 0 0}
+  .sec-head p{color:var(--dim);font-size:18px;margin:14px 0 0}
 
   /* How it works — a real sequence, so it is numbered */
   .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:22px;counter-reset:s}
   @media(max-width:860px){.steps{grid-template-columns:1fr 1fr}}
   @media(max-width:540px){.steps{grid-template-columns:1fr}}
   .steps li{list-style:none;counter-increment:s}
-  .steps li .n{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:15px;color:var(--ink);
-    width:30px;height:30px;border:1.5px solid var(--ink);border-radius:50%;display:grid;place-items:center;margin-bottom:14px}
+  .steps li .n{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:15px;color:var(--silver);
+    width:30px;height:30px;border:1.5px solid var(--silver);border-radius:50%;display:grid;place-items:center;margin-bottom:14px}
   .steps li .n::before{content:counter(s)}
   .steps li h3{font-size:18px;margin-bottom:6px}
-  .steps li p{color:var(--muted);font-size:15px;margin:0}
+  .steps li p{color:var(--dim);font-size:15px;margin:0}
 
   /* Features */
   .feat{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
   @media(max-width:820px){.feat{grid-template-columns:1fr 1fr}}
   @media(max-width:540px){.feat{grid-template-columns:1fr}}
-  .feat .cell{background:#fff;padding:26px 24px}
-  .feat .cell .ic{width:24px;height:24px;color:var(--ink);stroke-width:1.6;margin-bottom:14px}
+  .feat .cell{background:var(--ink-2);padding:26px 24px}
+  .feat .cell .ic{width:24px;height:24px;color:var(--yellow);stroke-width:1.6;margin-bottom:14px}
   .feat .cell h3{font-size:17px;margin-bottom:6px}
-  .feat .cell p{color:var(--muted);font-size:15px;margin:0}
+  .feat .cell p{color:var(--dim);font-size:15px;margin:0}
 
   /* Pricing */
   .plans{display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:760px}
   @media(max-width:620px){.plans{grid-template-columns:1fr}}
-  .plan{border:1px solid var(--line);border-radius:14px;padding:26px;background:#fff}
-  .plan.pro{border:1.5px solid var(--ink);position:relative}
-  .plan .pname{font-family:"Space Grotesk",sans-serif;font-weight:600;font-size:15px;color:var(--muted)}
-  .plan .price{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:40px;margin:8px 0 2px;letter-spacing:-.03em}
-  .plan .price small{font-size:16px;font-weight:500;color:var(--muted)}
+  .plan{border:1px solid var(--line);border-radius:14px;padding:26px;background:var(--ink-2)}
+  .plan.pro{border:1.5px solid var(--yellow);position:relative}
+  .plan .pname{font-family:"Space Grotesk",sans-serif;font-weight:600;font-size:15px;color:var(--dim)}
+  .plan .price{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:40px;margin:8px 0 2px;letter-spacing:-.03em;color:var(--white)}
+  .plan .price small{font-size:16px;font-weight:500;color:var(--dim)}
   .plan ul{list-style:none;padding:0;margin:18px 0 22px}
   .plan li{display:flex;gap:10px;align-items:flex-start;padding:7px 0;font-size:15px}
-  .plan li .ic{width:19px;height:19px;color:var(--ink);margin-top:2px}
+  .plan li .ic{width:19px;height:19px;color:var(--yellow);margin-top:2px}
   .plan .btn{width:100%;justify-content:center}
   .plan.pro .ribbon{position:absolute;top:-11px;right:20px;background:var(--yellow);color:var(--ink);font-size:12.5px;
     font-family:"Space Grotesk",sans-serif;font-weight:600;padding:4px 11px;border-radius:999px}
@@ -110,22 +117,22 @@
   /* FAQ */
   .faq{max-width:760px}
   .faq details{border-bottom:1px solid var(--line);padding:18px 0}
-  .faq summary{cursor:pointer;font-family:"Space Grotesk",sans-serif;font-weight:600;font-size:17px;list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center}
+  .faq summary{cursor:pointer;font-family:"Space Grotesk",sans-serif;font-weight:600;font-size:17px;color:var(--white);list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center}
   .faq summary::-webkit-details-marker{display:none}
-  .faq summary .ic{color:var(--muted);transition:transform .2s}
+  .faq summary .ic{color:var(--dim);transition:transform .2s}
   .faq details[open] summary .ic{transform:rotate(45deg)}
-  .faq p{color:var(--muted);margin:12px 0 0;font-size:15.5px;max-width:68ch}
+  .faq p{color:var(--dim);margin:12px 0 0;font-size:15.5px;max-width:68ch}
 
   /* Final CTA */
-  .final{background:var(--ink);color:#fff;border-radius:20px;padding:56px 40px;text-align:center;margin:0 0 -40px;position:relative;top:40px}
-  .final h2{font-size:clamp(26px,3.6vw,38px);color:#fff}
-  .final p{color:var(--line);max-width:44ch;margin:14px auto 26px}
+  .final{background:var(--ink-2);border:1px solid var(--line);color:var(--silver);border-radius:20px;padding:56px 40px;text-align:center;margin:0 0 -40px;position:relative;top:40px}
+  .final h2{font-size:clamp(26px,3.6vw,38px);color:var(--white)}
+  .final p{color:var(--dim);max-width:44ch;margin:14px auto 26px}
   .final .btn-primary{background:var(--yellow);color:var(--ink)}
   .final .btn-primary:hover{background:var(--yellow-deep)}
 
-  footer{padding:70px 0 34px;color:var(--muted);font-size:14px}
+  footer{padding:70px 0 34px;color:var(--dim);font-size:14px}
   footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center}
-  :focus-visible{outline:2.5px solid var(--ink);outline-offset:2px;border-radius:4px}
+  :focus-visible{outline:2.5px solid var(--yellow);outline-offset:2px;border-radius:4px}
   @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
