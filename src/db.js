@@ -412,6 +412,32 @@ function stats(userId) {
   };
 }
 
+// ---------------- Admin ----------------
+const nowStr = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+function adminOverview() {
+  const n = sql => db.prepare(sql).get().n;
+  return {
+    users: n('SELECT COUNT(*) n FROM users'),
+    pro_users: db.prepare("SELECT COUNT(*) n FROM users WHERE plan='pro' AND (pro_until IS NULL OR pro_until > ?)").get(nowStr()).n,
+    leads: n('SELECT COUNT(*) n FROM businesses'),
+    emails_sent: n("SELECT COUNT(*) n FROM messages WHERE channel='email' AND status='sent'"),
+    signups_7d: n("SELECT COUNT(*) n FROM users WHERE created_at > datetime('now','-7 days')"),
+    paid_count: n("SELECT COUNT(*) n FROM payments WHERE status='success'"),
+    revenue_kobo: db.prepare("SELECT IFNULL(SUM(amount),0) n FROM payments WHERE status='success'").get().n,
+  };
+}
+function adminUsers() {
+  return db.prepare(`SELECT u.id, u.email, u.name, u.plan, u.pro_until, u.is_admin, u.created_at,
+      (SELECT COUNT(*) FROM businesses b WHERE b.user_id = u.id) AS leads,
+      (SELECT COUNT(*) FROM messages m WHERE m.user_id = u.id AND m.channel='email' AND m.status='sent') AS emails,
+      (SELECT MAX(sent_at) FROM messages m WHERE m.user_id = u.id) AS last_send
+    FROM users u ORDER BY u.id DESC`).all().map(u => ({ ...u, is_admin: !!u.is_admin, pro: isProNow(u) }));
+}
+function adminPayments() {
+  return db.prepare(`SELECT p.id, p.reference, p.amount, p.currency, p.days, p.status, p.created_at, p.paid_at, u.email
+    FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT 100`).all();
+}
+
 function storageInfo() {
   const file = db.prepare('PRAGMA database_list').all().find(d => d.name === 'main')?.file || '';
   const onRailway = !!(process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
@@ -453,5 +479,6 @@ module.exports = {
   getSettings, saveSettings, emailReady, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
   trackOpen, trackClick, trackProviderStatus, storageInfo,
+  adminOverview, adminUsers, adminPayments,
   DEFAULT_SUBJECT, DEFAULT_BODY, DEFAULT_FOLLOW_SUBJECT, DEFAULT_FOLLOW_BODY,
 };

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin · Outreach</title>
+<style>
+  :root { --g:#1f7a3f; --bd:#e3e6e8; --mut:#6b7378; --red:#b42318; }
+  * { box-sizing:border-box }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:#f6f7f8; color:#1b1f22 }
+  header { background:#1b2b22; color:#fff; padding:14px 24px; display:flex; align-items:center; gap:14px }
+  header h1 { font-size:18px; margin:0 } header a { color:#fff; text-decoration:none; opacity:.9; margin-left:auto }
+  main { padding:20px 24px; max-width:1300px; margin:auto }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px }
+  .card { background:#fff; border:1px solid var(--bd); border-radius:10px; padding:12px 14px }
+  .card b { display:block; font-size:24px } .card small { color:var(--mut) }
+  h2 { font-size:16px; margin:22px 0 10px }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--bd); border-radius:10px; overflow:hidden }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--bd); font-size:13px; vertical-align:top }
+  th { background:#fafbfb } td small { color:var(--mut) }
+  .pill { padding:1px 8px; border-radius:20px; font-size:12px } .pro { background:#dff3e6; color:var(--g) } .free { background:#eef1f3; color:#555 }
+  button { font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--bd); border-radius:7px; background:#fff; cursor:pointer; margin:1px }
+  button.danger { color:var(--red); border-color:#f0b3ac }
+  .wrap { overflow:auto; border-radius:10px }
+</style>
+</head>
+<body>
+<header><h1>🛠 Admin</h1><a href="/">← Dashboard</a></header>
+<main>
+  <div class="cards" id="cards"></div>
+  <h2>Users</h2>
+  <div class="wrap"><table>
+    <thead><tr><th>#</th><th>Email / name</th><th>Plan</th><th>Leads</th><th>Emails</th><th>Last send</th><th>Joined</th><th>Actions</th></tr></thead>
+    <tbody id="users"></tbody>
+  </table></div>
+  <h2>Recent payments</h2>
+  <div class="wrap"><table>
+    <thead><tr><th>When</th><th>User</th><th>Amount</th><th>Days</th><th>Status</th><th>Reference</th></tr></thead>
+    <tbody id="pay"></tbody>
+  </table></div>
+</main>
+<script>
+const $ = s => document.getElementById(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const when = d => d ? new Date(d.replace(' ','T')+'Z').toLocaleString([], {day:'numeric',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
+async function api(url, opts = {}) {
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (r.status === 401) { location.href = '/login'; throw new Error('login'); }
+  if (r.status === 403) { location.href = '/'; throw new Error('not admin'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.status);
+  return d;
+}
+async function loadAll() {
+  const o = await api('/api/admin/overview');
+  $('cards').innerHTML = [
+    ['Users', o.users], ['Pro users', o.pro_users], ['Signups (7d)', o.signups_7d],
+    ['Leads', o.leads], ['Emails sent', o.emails_sent],
+    ['Paid payments', o.paid_count], ['Revenue', '₦' + (o.revenue_kobo/100).toLocaleString()],
+  ].map(([l,v]) => `<div class="card"><small>${l}</small><b>${v}</b></div>`).join('');
+
+  const users = await api('/api/admin/users');
+  $('users').innerHTML = users.map(u => `<tr>
+    <td>${u.id}</td>
+    <td><b>${esc(u.email)}</b>${u.is_admin ? ' <span class="pill pro">admin</span>' : ''}<br><small>${esc(u.name||'')}</small></td>
+    <td>${u.pro ? `<span class="pill pro">pro</span>` : '<span class="pill free">free</span>'}<br><small>${u.pro_until ? 'until '+when(u.pro_until) : (u.pro?'perpetual':'')}</small></td>
+    <td>${u.leads}</td><td>${u.emails}</td><td><small>${when(u.last_send)}</small></td><td><small>${when(u.created_at)}</small></td>
+    <td style="white-space:nowrap">
+      ${u.pro ? `<button onclick="setPlan(${u.id},'free')">Make free</button>` : `<button onclick="setPlan(${u.id},'pro')">Make pro</button>`}
+      <button onclick="grant(${u.id})">+30d</button>
+      ${u.is_admin ? '' : `<button class="danger" onclick="delUser(${u.id},'${esc(u.email).replace(/'/g,'')}')">Delete</button>`}
+    </td></tr>`).join('') || '<tr><td colspan="8"><small>No users yet.</small></td></tr>';
+
+  const pays = await api('/api/admin/payments');
+  $('pay').innerHTML = pays.length ? pays.map(p => `<tr>
+    <td><small>${when(p.created_at)}</small></td><td>${esc(p.email||'—')}</td>
+    <td>${p.currency||''} ${(p.amount/100).toLocaleString()}</td><td>${p.days}</td>
+    <td>${p.status==='success' ? '<span class="pill pro">paid</span>' : '<span class="pill free">'+esc(p.status)+'</span>'}</td>
+    <td><small>${esc(p.reference)}</small></td></tr>`).join('') : '<tr><td colspan="6"><small>No payments yet.</small></td></tr>';
+}
+async function setPlan(id, plan) { await api('/api/admin/users/'+id+'/plan', { method:'POST', body: JSON.stringify({ plan }) }); loadAll(); }
+async function grant(id) { await api('/api/admin/users/'+id+'/plan', { method:'POST', body: JSON.stringify({ days: 30 }) }); loadAll(); }
+async function delUser(id, email) {
+  if (!confirm('Delete '+email+' and all their data? This cannot be undone.')) return;
+  await api('/api/admin/users/'+id, { method:'DELETE' }); loadAll();
+}
+loadAll();
+</script>
+</body>
+</html>

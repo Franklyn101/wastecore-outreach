@@ -202,13 +202,32 @@ app.post('/api/upgrade', (req, res) => {
   if (P.configured()) return res.json({ ok: true, checkout: true });
   res.json({ ok: true, message: 'Paid plans are coming soon. For now, contact the admin to lift your limits.' });
 });
-// Admin: set a user's plan (admin account only)
-app.post('/api/admin/plan', (req, res) => {
-  if (!req.user.is_admin) return res.status(403).json({ error: 'Admins only' });
-  const { email, plan } = req.body || {};
-  const u = db.prepare('SELECT id FROM users WHERE email = ?').get(String(email || '').toLowerCase());
+// ---------------- Admin ----------------
+const requireAdmin = (req, res, next) => req.user.is_admin ? next() : res.status(403).json({ error: 'Admins only' });
+
+app.get('/api/admin/overview', requireAdmin, (req, res) => res.json(D.adminOverview()));
+app.get('/api/admin/users', requireAdmin, (req, res) => res.json(D.adminUsers()));
+app.get('/api/admin/payments', requireAdmin, (req, res) => res.json(D.adminPayments()));
+
+// Set a user's plan: {plan:'pro'|'free'} perpetual, or {days:N} to grant time-limited Pro
+app.post('/api/admin/users/:id/plan', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) return res.status(404).json({ error: 'No such user' });
+  if (req.body?.days) D.grantPro(id, Number(req.body.days));
+  else D.setPlan(id, req.body?.plan === 'pro' ? 'pro' : 'free');
+  res.json({ ok: true });
+});
+app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (id === req.user.id) return res.status(400).json({ error: "You can't delete your own admin account here." });
+  D.deleteUser(id);
+  res.json({ ok: true });
+});
+// Back-compat: set plan by email
+app.post('/api/admin/plan', requireAdmin, (req, res) => {
+  const u = db.prepare('SELECT id FROM users WHERE email = ?').get(String(req.body?.email || '').toLowerCase());
   if (!u) return res.status(404).json({ error: 'No such user' });
-  D.setPlan(u.id, plan === 'pro' ? 'pro' : 'free');
+  D.setPlan(u.id, req.body?.plan === 'pro' ? 'pro' : 'free');
   res.json({ ok: true });
 });
 

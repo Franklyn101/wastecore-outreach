@@ -161,6 +161,10 @@ async function loadMe() {
   const d = await api('/api/me');
   ME = d;
   $('acctEmail').textContent = d.user.email;
+  if (d.user.is_admin && !$('adminLink')) {
+    const a = Object.assign(document.createElement('a'), { id: 'adminLink', className: 'navlink', href: '/admin.html', textContent: '🛠 Admin' });
+    $('acctEmail').insertAdjacentElement('beforebegin', a);
+  }
   try { PLAN = await api('/api/plan'); } catch {}
   renderNotice(d.quota);
 }
