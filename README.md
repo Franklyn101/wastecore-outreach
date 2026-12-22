@@ -10,6 +10,8 @@ A multi-user cold-email tool. Anyone can sign up, connect their own email, find 
 - **Business search is platform-wide:** the owner provides one Google Maps **Demo Key** (free, no card) plus OpenStreetMap; users consume it within their own lead quota, so they don't each need a key.
 - **Payment (Paystack):** set `PAYSTACK_SECRET_KEY` to turn on checkout. The Upgrade button sends the user to Paystack; on success they get `PRO_DAYS` of Pro (unlimited leads and emails), granted both on the return redirect and by a signed webhook. Set the webhook URL in the Paystack dashboard to `<PUBLIC_URL>/webhooks/paystack`. Without the key, Upgrade shows "coming soon", and an admin account can still lift a user's limit via `POST /api/admin/plan`.
 
+- **Email verification & password reset:** set the **platform mailer** (`PLATFORM_SMTP_*`, `PLATFORM_EMAIL_FROM`) in `.env` and new users get a confirm-email link on signup, there's a "Forgot password?" flow at `/forgot` → `/reset`, and buyers get a receipt after a successful Paystack payment. With the mailer set, a user must confirm their email before they can send cold emails (turn this off with `REQUIRE_EMAIL_VERIFICATION=off`). Leave the mailer blank and all of this is simply skipped — signup and sending still work. This is a separate mailbox from each user's own SMTP (which only sends their outreach).
+
 Emails only for now; WhatsApp/SMS DMs are a planned per-user add-on.
 
 - **Admin area** (`/admin.html`, admin accounts only): platform totals (users, Pro users, leads, emails sent, signups this week, payments, revenue), a list of every user with their plan, lead and email counts and last activity, and controls to make a user Pro/free, grant 30 days, or delete them. The owner account created on migration is an admin; mark others admin by setting `is_admin = 1` on their row.
@@ -24,7 +26,8 @@ Emails only for now; WhatsApp/SMS DMs are a planned per-user add-on.
 - **Users' SMTP passwords are encrypted at rest** (AES-256-GCM). Set `SECRET_KEY` in the environment so the key lives outside the database — then a leaked DB file can't decrypt them. The password is never sent back to the browser (shown as `••••`).
 - **Login is rate-limited** — repeated failures from the same network/account are locked out for 15 minutes.
 - **Sessions** use a random HttpOnly, SameSite=Lax, Secure cookie; data is isolated per user; admin routes are gated; basic security headers (CSP, X-Frame-Options, nosniff) are set.
-- Still recommended next: email verification + password reset (needs a system email account), and making the GitHub repo private.
+- **Email verification & password reset** are built in (see above); a password reset also logs the account out everywhere, and reset links expire after 2 hours.
+- Still recommended next: making the GitHub repo private.
 
 ## Choosing a state
 

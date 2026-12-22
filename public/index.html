@@ -169,8 +169,13 @@ async function loadMe() {
   renderNotice(d.quota);
 }
 const proUntilText = q => q.pro_until ? ` · until ${when(q.pro_until)}` : '';
+async function resendVerify() {
+  try { const d = await api('/api/verify/resend', { method: 'POST', body: '{}' }); alert(d.already ? 'Your email is already confirmed.' : 'Confirmation email sent — check your inbox.'); }
+  catch (e) { alert(e.message); }
+}
 function renderNotice(q) {
   const parts = [];
+  if (ME && ME.verify_required) parts.push(`<div class="notice">✉️ Please confirm your email to start sending. Check your inbox, or <a href="#" onclick="resendVerify();return false">resend the link</a>.</div>`);
   if (ME && !ME.emailReady) parts.push(`<div class="notice">✉️ Email isn't set up yet — <a href="/settings.html">add your email details</a> so you can send. You can still find and collect leads now.</div>`);
   if (q && q.pro) {
     parts.push(`<div class="notice go"><div class="quota"><span>⭐ <b>Pro plan</b> — unlimited leads and emails${proUntilText(q)}</span></div></div>`);

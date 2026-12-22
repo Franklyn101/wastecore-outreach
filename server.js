@@ -7,6 +7,13 @@ const { normalizeNG, isMobileNG } = require('./src/phone');
 const { STATES, findState, geocode } = require('./src/locations');
 
 const P = require('./src/paystack');
+const M = require('./src/mail');
+const verifyRequired = user => M.configured() && process.env.REQUIRE_EMAIL_VERIFICATION !== 'off' && !user.email_verified;
+function emailReceipt(ref) {
+  if (!M.configured()) return;
+  const p = D.paymentByRef(ref), u = p && D.getUser(p.user_id);
+  if (p && u) M.sendReceipt(u.email, { amount: p.amount, currency: p.currency, days: p.days, until: u.pro_until, reference: p.reference }).catch(e => console.error('receipt:', e.message));
+}
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } })); // rawBody for webhook signatures
@@ -76,7 +83,7 @@ app.post('/webhooks/paystack', (req, res) => {
   if (!P.validSignature(req.rawBody, req.headers['x-paystack-signature'])) return res.sendStatus(401);
   const ev = req.body || {};
   if (ev.event === 'charge.success' && ev.data?.reference) {
-    try { D.completePayment(ev.data.reference); } catch (e) { console.error('paystack webhook:', e.message); }
+    try { if (D.completePayment(ev.data.reference)?.granted) emailReceipt(ev.data.reference); } catch (e) { console.error('paystack webhook:', e.message); }
   }
   res.sendStatus(200);
 });
@@ -89,7 +96,7 @@ app.post('/webhooks/termii', (req, res) => {
 });
 
 // ---------------- Auth API (public) ----------------
-app.post('/api/signup', (req, res) => {
+app.post('/api/signup', async (req, res) => {
   try {
     const ip = req.ip;
     if (!D.signupAllowed(ip)) return res.status(429).json({ error: 'Too many accounts have been created from this network. Please upgrade an existing account instead of making a new one.' });
@@ -97,8 +104,26 @@ app.post('/api/signup', (req, res) => {
     const user = D.createUser({ email, password, name });
     D.recordSignup(ip);
     setSessionCookie(req, res, D.createSession(user.id));
+    if (M.configured()) { try { await M.sendVerify(user.email, `${M.baseUrl()}/verify?token=${D.createEmailToken(user.id, 'verify')}`); } catch (e) { console.error('verify email:', e.message); } }
     res.json({ ok: true, user });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Email verification + password reset (public)
+app.get('/verify', (req, res) => {
+  const uid = D.consumeEmailToken(String(req.query.token || ''), 'verify', 48);
+  if (uid) D.markVerified(uid);
+  res.redirect('/login?verified=' + (uid ? '1' : '0'));
+});
+app.post('/api/forgot', async (req, res) => {
+  const u = D.userByEmail(req.body?.email);
+  if (u && M.configured()) { try { await M.sendReset(u.email, `${M.baseUrl()}/reset?token=${D.createEmailToken(u.id, 'reset')}`); } catch (e) { console.error('reset email:', e.message); } }
+  res.json({ ok: true }); // always generic — never reveal whether an email is registered
+});
+app.post('/api/reset', (req, res) => {
+  const uid = D.consumeEmailToken(String(req.body?.token || ''), 'reset', 2);
+  if (!uid) return res.status(400).json({ error: 'This link is invalid or has expired. Request a new one.' });
+  try { D.setUserPassword(uid, req.body?.password); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.post('/api/login', (req, res) => {
   const { email, password } = req.body || {};
@@ -113,32 +138,53 @@ app.post('/api/login', (req, res) => {
 });
 app.post('/api/logout', (req, res) => { D.destroySession(parseCookies(req).sid); clearSessionCookie(res); res.json({ ok: true }); });
 
-// ---------------- Login / signup pages (public) ----------------
-const AUTH_PAGE = mode => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${mode === 'signup' ? 'Create account' : 'Log in'} · Nudge</title>
+// ---------------- Auth pages (public): login / signup / forgot / reset ----------------
+const AUTH_TITLE = { login: 'Log in', signup: 'Create account', forgot: 'Reset password', reset: 'Set a new password' };
+const AUTH_H1 = { login: 'Welcome back', signup: 'Create your account', forgot: 'Reset your password', reset: 'Set a new password' };
+const AUTH_SUB = { login: 'Log in to your dashboard.', signup: 'Start finding and emailing business leads.', forgot: "Enter your email and we'll send a reset link.", reset: 'Choose a new password for your account.' };
+const AUTH_ACTION = { login: '/api/login', signup: '/api/signup', forgot: '/api/forgot', reset: '/api/reset' };
+const AUTH_BTN = { login: 'Log in', signup: 'Create account', forgot: 'Send reset link', reset: 'Save new password' };
+
+const AUTH_PAGE = (mode, token = '') => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${AUTH_TITLE[mode]} · Nudge</title>
 <style>body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f6f7f8;color:#1b1f22;display:flex;min-height:100vh;align-items:center;justify-content:center}
-.box{background:#fff;border:1px solid #e3e6e8;border-radius:14px;padding:28px;width:340px;max-width:92vw}
+.box{background:#fff;border:1px solid #d9dadc;border-radius:14px;padding:28px;width:340px;max-width:92vw}
+.brand{font-weight:700;font-size:18px;margin:0 0 16px}.brand b{background:#ffc93c;border-radius:6px;padding:1px 7px}
 h1{font-size:20px;margin:0 0 4px}.sub{color:#6b7378;margin:0 0 18px;font-size:14px}
 label{display:block;font-size:13px;color:#555;margin:12px 0 4px}input{width:100%;box-sizing:border-box;padding:11px;border:1px solid #d6dadd;border-radius:9px;font:inherit}
 button{width:100%;margin-top:18px;padding:12px;border:0;border-radius:10px;background:#ffc93c;color:#2b2d31;font:inherit;font-weight:700;cursor:pointer}
-.alt{text-align:center;margin-top:14px;font-size:14px}a{color:#2b2d31}.err{color:#b42318;font-size:14px;margin-top:10px;min-height:18px}</style></head>
+.alt{text-align:center;margin-top:14px;font-size:14px}.alt.rowlinks{display:flex;justify-content:space-between}a{color:#2b2d31}
+.err{color:#b42318;font-size:14px;margin-top:10px;min-height:18px}.ok{color:#1f7a3f}</style></head>
 <body><form class="box" id="f">
-<h1>${mode === 'signup' ? 'Create your account' : 'Welcome back'}</h1>
-<p class="sub">${mode === 'signup' ? 'Start finding and emailing business leads.' : 'Log in to your outreach dashboard.'}</p>
+<div class="brand">${'Nudge'}</div>
+<h1>${AUTH_H1[mode]}</h1>
+<p class="sub">${AUTH_SUB[mode]}</p>
 ${mode === 'signup' ? '<label>Your name</label><input name="name" autocomplete="name">' : ''}
-<label>Email</label><input name="email" type="email" autocomplete="email" required>
-<label>Password</label><input name="password" type="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" required ${mode === 'signup' ? 'minlength="8"' : ''}>
-<button>${mode === 'signup' ? 'Create account' : 'Log in'}</button>
+${mode === 'reset' ? `<input type="hidden" name="token" value="${token.replace(/"/g, '')}">` : '<label>Email</label><input name="email" type="email" autocomplete="email" required>'}
+${mode === 'login' || mode === 'signup' || mode === 'reset'
+    ? `<label>${mode === 'reset' ? 'New password' : 'Password'}</label><input name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required ${mode === 'login' ? '' : 'minlength="8"'}>` : ''}
+<button>${AUTH_BTN[mode]}</button>
 <div class="err" id="err"></div>
-<div class="alt">${mode === 'signup' ? 'Already have an account? <a href="/login">Log in</a>' : "New here? <a href='/signup'>Create an account</a>"}</div>
+${mode === 'login' ? '<div class="alt rowlinks"><a href="/signup">Create account</a><a href="/forgot">Forgot password?</a></div>'
+    : mode === 'signup' ? 'Already have an account? <div class="alt"><a href="/login">Log in</a></div>'
+    : '<div class="alt"><a href="/login">Back to log in</a></div>'}
 </form><script>
-const f=document.getElementById('f'),err=document.getElementById('err');
-f.onsubmit=async e=>{e.preventDefault();err.textContent='';
+const f=document.getElementById('f'),err=document.getElementById('err'),mode='${mode}';
+const q=new URLSearchParams(location.search);
+if(mode==='login'&&q.get('verified')==='1'){err.className='ok';err.textContent='Email confirmed — you can log in.';}
+if(mode==='login'&&q.get('verified')==='0'){err.textContent='That confirmation link was invalid or expired.';}
+f.onsubmit=async e=>{e.preventDefault();if(err.className!=='err'){err.className='err';}err.textContent='';
  const body=Object.fromEntries(new FormData(f));
- const r=await fetch('/api/${mode === 'signup' ? 'signup' : 'login'}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const r=await fetch('${''}'+({login:'/api/login',signup:'/api/signup',forgot:'/api/forgot',reset:'/api/reset'})[mode],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const d=await r.json().catch(()=>({}));
- if(r.ok)location.href='/';else err.textContent=d.error||'Something went wrong';};
+ if(!r.ok){err.textContent=d.error||'Something went wrong';return;}
+ if(mode==='login'||mode==='signup'){location.href='/';}
+ else if(mode==='forgot'){err.className='ok';err.textContent='If that email is registered, a reset link is on its way.';f.querySelector('button').disabled=true;}
+ else if(mode==='reset'){err.className='ok';err.textContent='Password saved. Redirecting to log in…';setTimeout(()=>location.href='/login',1200);}
+};
 </script></body></html>`;
+app.get('/forgot', (req, res) => res.type('html').send(AUTH_PAGE('forgot')));
+app.get('/reset', (req, res) => res.type('html').send(AUTH_PAGE('reset', String(req.query.token || ''))));
 // Public landing page for logged-out visitors; logged-in users fall through to the dashboard
 app.get('/', (req, res, next) => {
   if (currentUser(req)) return next();
@@ -160,7 +206,14 @@ app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res, filePath) => { if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate'); },
 }));
 
-app.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id) }));
+app.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id), verify_required: verifyRequired(req.user), system_mail: M.configured() }));
+// Resend the account verification email
+app.post('/api/verify/resend', async (req, res) => {
+  if (!M.configured()) return res.status(400).json({ error: 'Email verification is not enabled yet.' });
+  if (req.user.email_verified) return res.json({ ok: true, already: true });
+  try { await M.sendVerify(req.user.email, `${M.baseUrl()}/verify?token=${D.createEmailToken(req.user.id, 'verify')}`); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
 // Delete my account and everything in it
 app.delete('/api/me', (req, res) => {
   D.deleteUser(req.user.id);
@@ -222,7 +275,7 @@ app.get('/api/pay/callback', async (req, res) => {
     const tx = await P.verifyTransaction(ref);
     const mine = D.paymentByRef(ref);
     if (tx.status === 'success' && mine && mine.user_id === req.user.id) {
-      D.completePayment(ref);
+      if (D.completePayment(ref)?.granted) emailReceipt(ref);
       return res.redirect('/?upgraded=1');
     }
     res.redirect('/?upgraded=0');
@@ -406,6 +459,7 @@ async function findRun(userId, source, b, runner) {
 }
 app.post('/api/jobs/:name', (req, res) => {
   const { name } = req.params, b = req.body || {}, userId = req.user.id;
+  if (name === 'send' && b.live === true && verifyRequired(req.user)) return res.status(403).json({ error: 'Please confirm your email before sending.', verify: true });
   const fns = {
     discover: () => findRun(userId, 'google', b, args => require('./src/places').discover(args)),
     osm: () => findRun(userId, 'osm', b, args => require('./src/osm').discoverOSM(args)),

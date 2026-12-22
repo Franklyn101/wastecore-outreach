@@ -50,7 +50,16 @@ CREATE TABLE IF NOT EXISTS users (
   plan          TEXT DEFAULT 'free',   -- free | pro
   pro_until     TEXT,                  -- NULL = perpetual (admin) or not pro; else pro expires at this time
   is_admin      INTEGER DEFAULT 0,
+  email_verified INTEGER DEFAULT 0,
+  verified_at   TEXT,
   created_at    TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token      TEXT PRIMARY KEY,
+  user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT,           -- verify | reset
+  used       INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS payments (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -239,7 +248,7 @@ function isProNow(u) {
   if (!u || u.plan !== 'pro') return false;
   return !u.pro_until || u.pro_until > new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
-const publicUser = u => u && { id: u.id, email: u.email, name: u.name, plan: u.plan, pro_until: u.pro_until, pro: isProNow(u), is_admin: !!u.is_admin, created_at: u.created_at };
+const publicUser = u => u && { id: u.id, email: u.email, name: u.name, plan: u.plan, pro_until: u.pro_until, pro: isProNow(u), is_admin: !!u.is_admin, email_verified: !!u.email_verified, created_at: u.created_at };
 const getUser = id => publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
 // Admin perpetual Pro (no expiry); set plan 'free' clears it
 const setPlan = (id, plan) => db.prepare('UPDATE users SET plan = ?, pro_until = NULL WHERE id = ?').run(plan === 'pro' ? 'pro' : 'free', id);
@@ -280,6 +289,28 @@ function getSessionUser(token) {
 }
 const destroySession = token => token && db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
 function deleteUser(id) { db.prepare('DELETE FROM users WHERE id = ?').run(id); } // cascades to leads, messages, searches, settings, sessions
+
+// ---- Email verification + password reset tokens ----
+function createEmailToken(userId, kind) {
+  const t = crypto.randomBytes(24).toString('base64url');
+  db.prepare('INSERT INTO email_tokens (token, user_id, kind) VALUES (?, ?, ?)').run(t, userId, kind);
+  return t;
+}
+// Returns user_id if the token is valid, unused and within maxHours; marks it used.
+function consumeEmailToken(token, kind, maxHours) {
+  const row = db.prepare("SELECT token, user_id FROM email_tokens WHERE token = ? AND kind = ? AND used = 0 AND created_at > datetime('now', ?)")
+    .get(token, kind, `-${maxHours} hours`);
+  if (!row) return null;
+  db.prepare('UPDATE email_tokens SET used = 1 WHERE token = ?').run(token);
+  return row.user_id;
+}
+const markVerified = id => db.prepare("UPDATE users SET email_verified = 1, verified_at = datetime('now') WHERE id = ?").run(id);
+function setUserPassword(id, password) {
+  if (String(password || '').length < 8) throw new Error('Password must be at least 8 characters');
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(password), id);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id); // log out everywhere after a reset
+}
+const userByEmail = email => getUser(db.prepare('SELECT id FROM users WHERE email = ?').get(String(email || '').trim().toLowerCase())?.id);
 
 // ---- Anti-abuse: cap free signups per IP over a window ----
 const ACCOUNTS_PER_IP = Number(process.env.FREE_ACCOUNTS_PER_IP || 3);
@@ -509,7 +540,7 @@ function migrateLegacy() {
   }
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('accounts_migrated', datetime('now'))").run();
 }
-ensureCols('users', [['pro_until', 'TEXT']]); // older accounts DB may predate this column
+ensureCols('users', [['pro_until', 'TEXT'], ['email_verified', 'INTEGER DEFAULT 0'], ['verified_at', 'TEXT']]); // older accounts DB may predate these
 // Encrypt any SMTP passwords that were stored in plain text before encryption existed
 for (const r of db.prepare("SELECT user_id, smtp_pass FROM user_settings WHERE smtp_pass IS NOT NULL AND smtp_pass <> '' AND smtp_pass NOT LIKE 'enc:v1:%'").all()) {
   db.prepare('UPDATE user_settings SET smtp_pass = ? WHERE user_id = ?').run(encryptSecret(r.smtp_pass), r.user_id);
@@ -519,7 +550,8 @@ db.exec("UPDATE searches SET status='failed', error='App restarted', finished_at
 
 module.exports = {
   db, token, shortToken,
-  createUser, verifyLogin, getUser, setPlan, createSession, getSessionUser, destroySession, deleteUser,
+  createUser, verifyLogin, getUser, userByEmail, setPlan, createSession, getSessionUser, destroySession, deleteUser,
+  createEmailToken, consumeEmailToken, markVerified, setUserPassword,
   recordSignup, signupAllowed, grantPro, recordPayment, paymentByRef, completePayment,
   getSettings, saveSettings, getSmtpConfig, emailReady, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
