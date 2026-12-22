@@ -1,0 +1,107 @@
+'use client';
+import { useEffect, useState } from 'react';
+import TopBar from '../../components/TopBar';
+import { api } from '../../lib/api';
+
+const Ph = ({ children }) => <span style={{ background: 'var(--ink-3)', border: '1px solid var(--line)', borderRadius: 6, padding: '1px 6px', fontFamily: 'ui-monospace,monospace', fontSize: 12 }}>{children}</span>;
+
+export default function SettingsPage() {
+  const [s, setS] = useState({});
+  const [saveMsg, setSaveMsg] = useState({ text: '', cls: '' });
+  const [testMsg, setTestMsg] = useState({ text: '', cls: '' });
+  const [preview, setPreview] = useState(null);
+
+  useEffect(() => { api('/api/settings').then(setS).catch(() => {}); }, []);
+  const set = (k) => (e) => setS({ ...s, [k]: e.target.value });
+  const field = (k, props = {}) => <input value={s[k] || ''} onChange={set(k)} style={{ width: '100%' }} {...props} />;
+
+  const persist = () => api('/api/settings', { method: 'POST', body: JSON.stringify(s) });
+
+  async function save(e) {
+    if (e) e.preventDefault();
+    setSaveMsg({ text: 'Saving…', cls: '' });
+    try { await persist(); setSaveMsg({ text: 'Saved ✓', cls: 'ok' }); }
+    catch (err) { setSaveMsg({ text: err.message, cls: 'err' }); }
+  }
+  async function testSmtp() {
+    setTestMsg({ text: 'Saving & testing…', cls: '' });
+    try { await persist(); await api('/api/settings/test', { method: 'POST', body: '{}' }); setTestMsg({ text: 'Connected ✓ your email is ready', cls: 'ok' }); }
+    catch (err) { setTestMsg({ text: 'Failed: ' + err.message, cls: 'err' }); }
+  }
+  async function loadPreview() {
+    try { await persist(); const p = await api('/api/settings/preview'); setPreview(p); }
+    catch (err) { setTestMsg({ text: err.message, cls: 'err' }); }
+  }
+  async function delAccount() {
+    if (!confirm('Delete your account and all your leads and data permanently? This cannot be undone.')) return;
+    if (!confirm('Last chance — really delete everything?')) return;
+    try { await api('/api/me', { method: 'DELETE' }); alert('Your account has been deleted.'); window.location.href = '/signup'; }
+    catch (e) { alert('Could not delete: ' + e.message); }
+  }
+
+  return (
+    <>
+      <TopBar active="settings" />
+      <main className="wrap" style={{ maxWidth: 780, padding: '24px' }}>
+        <form onSubmit={save}>
+          <div className="panel" style={{ marginBottom: 18 }}>
+            <h2 style={{ fontSize: 16 }}>Your identity</h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>These fill the placeholders in your message. <Ph>{'{{sender_name}}'}</Ph> <Ph>{'{{contact}}'}</Ph> <Ph>{'{{website}}'}</Ph> <Ph>{'{{offer}}'}</Ph></p>
+            <div className="row" style={{ gap: 12 }}>
+              <div style={{ flex: 1 }}><label className="field">Your name / company</label>{field('sender_name', { placeholder: 'e.g. Jane, Acme Cleaning' })}</div>
+              <div style={{ flex: 1 }}><label className="field">Contact (phone / WhatsApp)</label>{field('contact', { placeholder: 'e.g. 0803 123 4567' })}</div>
+            </div>
+            <label className="field">Website (optional)</label>{field('website', { placeholder: 'e.g. wastecore.com.ng' })}
+            <label className="field">One line about what you offer</label>{field('offer', { placeholder: 'e.g. We provide scheduled waste collection for businesses in your area.' })}
+          </div>
+
+          <div className="panel" style={{ marginBottom: 18 }}>
+            <h2 style={{ fontSize: 16 }}>Your email account (SMTP)</h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Emails send from your own account. Get these from your email provider (Brevo, Zoho, Gmail app password, Outlook, etc.). We never show your password back.</p>
+            <div className="row" style={{ gap: 12 }}>
+              <div style={{ flex: 1 }}><label className="field">SMTP host</label>{field('smtp_host', { placeholder: 'smtp-relay.brevo.com' })}</div>
+              <div style={{ maxWidth: 120 }}><label className="field">Port</label>{field('smtp_port', { type: 'number', placeholder: '587' })}</div>
+            </div>
+            <div className="row" style={{ gap: 12 }}>
+              <div style={{ flex: 1 }}><label className="field">SMTP username</label>{field('smtp_user', { autoComplete: 'off', placeholder: 'your login' })}</div>
+              <div style={{ flex: 1 }}><label className="field">SMTP password / key</label>{field('smtp_pass', { type: 'password', autoComplete: 'new-password', placeholder: '••••••••' })}</div>
+            </div>
+            <div className="row" style={{ gap: 12 }}>
+              <div style={{ flex: 1 }}><label className="field">From address</label>{field('email_from', { placeholder: 'you@yourdomain.com' })}</div>
+              <div style={{ flex: 1 }}><label className="field">Reply-to (optional)</label>{field('reply_to', { placeholder: 'where replies should go' })}</div>
+            </div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Send cold email from a subdomain or a dedicated address, not your main inbox, and set up SPF/DKIM so it doesn&apos;t go to spam.</div>
+            <p style={{ marginTop: 12 }}><button type="button" className="btn btn-ghost btn-sm" onClick={testSmtp}>Test connection</button> <span className={testMsg.cls} style={{ fontWeight: 600, marginLeft: 8 }}>{testMsg.text}</span></p>
+          </div>
+
+          <div className="panel" style={{ marginBottom: 18 }}>
+            <h2 style={{ fontSize: 16 }}>Your message</h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Placeholders: <Ph>{'{{name}}'}</Ph> business name · <Ph>{'{{city}}'}</Ph> · <Ph>{'{{offer}}'}</Ph> · <Ph>{'{{sender_name}}'}</Ph> · <Ph>{'{{contact}}'}</Ph> · <Ph>{'{{website}}'}</Ph>. An unsubscribe link is added automatically.</p>
+            <label className="field">Subject</label>{field('subject_tpl')}
+            <label className="field">Body</label><textarea value={s.body_tpl || ''} onChange={set('body_tpl')} style={{ width: '100%', minHeight: 150, resize: 'vertical' }} />
+            <h2 style={{ fontSize: 16, marginTop: 18 }}>Follow-up (sent a few days later if no reply)</h2>
+            <label className="field">Subject</label>{field('follow_subject_tpl')}
+            <label className="field">Body</label><textarea value={s.follow_body_tpl || ''} onChange={set('follow_body_tpl')} style={{ width: '100%', minHeight: 150, resize: 'vertical' }} />
+            <p style={{ marginTop: 10 }}><button type="button" className="btn btn-ghost btn-sm" onClick={loadPreview}>Preview</button></p>
+            {preview && (
+              <pre style={{ background: 'var(--ink-3)', border: '1px solid var(--line)', borderRadius: 8, padding: 10, whiteSpace: 'pre-wrap', margin: '6px 0 0' }}>
+                <b>Subject:</b> {preview.first.subject}{'\n\n'}{preview.first.text}
+              </pre>
+            )}
+          </div>
+
+          <div className="row" style={{ position: 'sticky', bottom: 0, background: 'var(--ink)', padding: '14px 0' }}>
+            <button type="submit" className="btn btn-primary">Save settings</button>
+            <span className={saveMsg.cls} style={{ fontWeight: 600 }}>{saveMsg.text}</span>
+          </div>
+        </form>
+
+        <div className="panel" style={{ borderColor: 'rgba(255,107,97,.4)' }}>
+          <h2 style={{ fontSize: 16, color: 'var(--red)' }}>Delete account</h2>
+          <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Permanently deletes your account, all your leads, searches, messages and settings. This cannot be undone.</p>
+          <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--red)', borderColor: 'var(--red)' }} onClick={delAccount}>Delete my account</button>
+        </div>
+      </main>
+    </>
+  );
+}

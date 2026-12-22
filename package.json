@@ -1,22 +1,24 @@
 {
-  "name": "wastecore-outreach",
-  "version": "1.0.0",
-  "description": "Cold outreach to Yenagoa businesses for WasteCore",
-  "main": "server.js",
+  "name": "nudge",
+  "version": "2.0.0",
+  "description": "Nudge — multi-tenant cold-email SaaS (Next.js + Express)",
+  "private": true,
   "scripts": {
-    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "next build",
+    "start": "NODE_ENV=production node server.js",
     "discover": "node cli.js discover",
     "enrich": "node cli.js enrich",
     "stats": "node cli.js stats"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "dependencies": {
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "googleapis": "^191.0.0",
-    "nodemailer": "^10.6.4"
+    "next": "^15.1.6",
+    "nodemailer": "^10.6.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "engines": {
     "node": "22.x"
