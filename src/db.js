@@ -559,6 +559,20 @@ if (ADMIN_EMAILS.size) {
   const q = [...ADMIN_EMAILS].map(() => '?').join(',');
   try { db.prepare(`UPDATE users SET is_admin = 1 WHERE lower(email) IN (${q})`).run(...ADMIN_EMAILS); } catch (e) { console.error('admin promote:', e.message); }
 }
+// Ensure an owner admin account exists from OWNER_EMAIL / OWNER_PASSWORD.
+// Runs on every boot, so the owner can always log in as admin — even after a
+// redeploy recreates the database. OWNER_PASSWORD must be at least 8 characters.
+function ensureOwner() {
+  const email = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
+  const pw = String(process.env.OWNER_PASSWORD || '');
+  if (!email || !pw) return;
+  try {
+    const u = db.prepare('SELECT id, is_admin FROM users WHERE email = ?').get(email);
+    if (u) { if (!u.is_admin) db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(u.id); }
+    else { createUser({ email, password: pw, name: 'Owner', plan: 'pro', is_admin: 1 }); console.log('Owner admin account ready:', email); }
+  } catch (e) { console.error('ensureOwner:', e.message); }
+}
+ensureOwner();
 db.exec("UPDATE searches SET status='failed', error='App restarted', finished_at=datetime('now') WHERE status='running'");
 
 module.exports = {
