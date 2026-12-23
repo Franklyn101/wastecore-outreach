@@ -49,7 +49,7 @@ export default function AuthForm({ mode }) {
   return (
     <div className="auth">
       <form className="box" onSubmit={submit}>
-        <a className="brand" href="/" style={{ marginBottom: 18 }}><Logo size={28} />Nudge</a>
+        <a className="brand" href="/" style={{ marginBottom: 18 }}><Logo size={28} />NudgeLab</a>
         <h1>{c.title}</h1>
         <p className="sub">{c.sub}</p>
 

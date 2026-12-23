@@ -59,5 +59,5 @@ nextApp.prepare().then(() => {
   // Everything else → Next (pages, _next assets, static)
   app.all(/.*/, (req, res) => handle(req, res));
 
-  app.listen(port, () => console.log(`Nudge (Next.js) → http://localhost:${port}`));
+  app.listen(port, () => console.log(`NudgeLab (Next.js) → http://localhost:${port}`));
 });

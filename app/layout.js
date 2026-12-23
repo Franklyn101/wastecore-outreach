@@ -1,7 +1,7 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'Nudge — find businesses and email them from your own inbox',
+  title: 'NudgeLab — find businesses and email them from your own inbox',
   description: 'Find businesses anywhere, pull their public contact details, and send cold emails from your own email account — with opens, clicks and follow-ups tracked.',
 };
 

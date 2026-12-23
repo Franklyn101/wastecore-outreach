@@ -1,7 +1,7 @@
 {
-  "name": "nudge",
+  "name": "nudgelab",
   "version": "2.0.0",
-  "description": "Nudge — multi-tenant cold-email SaaS (Next.js + Express)",
+  "description": "NudgeLab — multi-tenant cold-email SaaS (Next.js + Express)",
   "private": true,
   "scripts": {
     "dev": "node server.js",

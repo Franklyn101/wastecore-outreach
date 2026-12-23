@@ -17,7 +17,7 @@ export default function TopBar({ active }) {
   return (
     <header className="topbar">
       <div className="wrap">
-        <a className="brand" href="/dashboard"><Logo size={28} />Nudge</a>
+        <a className="brand" href="/dashboard"><Logo size={28} />NudgeLab</a>
         <nav className="navlinks">
           <a className={cls('dashboard')} href="/dashboard">Dashboard</a>
           <a className={cls('add')} href="/add">＋ Quick add</a>

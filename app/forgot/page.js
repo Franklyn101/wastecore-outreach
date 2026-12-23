@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import AuthForm from '../../components/AuthForm';
 
-export const metadata = { title: 'Reset password · Nudge' };
+export const metadata = { title: 'Reset password · NudgeLab' };
 
 export default function Page() {
   return (

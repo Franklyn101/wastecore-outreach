@@ -1,4 +1,4 @@
-# Nudge
+# NudgeLab
 
 A multi-user cold-email tool. Anyone can sign up, connect their own email, find businesses across any Nigerian state (hotels, restaurants, event centres, offices, schools, shops and more), and send cold emails about whatever they offer — with open/click tracking, follow-ups, opt-outs and a dashboard.
 

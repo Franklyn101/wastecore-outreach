@@ -1,4 +1,4 @@
-// All backend routes for Nudge, as an Express router mounted by the custom Next server.
+// All backend routes for NudgeLab, as an Express router mounted by the custom Next server.
 // Reuses the framework-agnostic modules in src/ unchanged.
 const express = require('express');
 const D = require('./db');
@@ -270,8 +270,8 @@ router.post('/api/admin/users/:id/pro-until', requireAdmin, (req, res) => {
 router.get('/api/admin/config', requireAdmin, (req, res) => res.json({ ...D.adminConfig(), job: { running: job.running, name: job.name } }));
 router.get('/api/admin/growth', requireAdmin, (req, res) => res.json(D.adminGrowth()));
 router.get('/api/admin/audit', requireAdmin, (req, res) => res.json(D.adminAudit()));
-router.get('/api/admin/export/users.csv', requireAdmin, (req, res) => res.type('text/csv').attachment('nudge-users.csv').send(D.exportUsersCsv()));
-router.get('/api/admin/export/payments.csv', requireAdmin, (req, res) => res.type('text/csv').attachment('nudge-payments.csv').send(D.exportPaymentsCsv()));
+router.get('/api/admin/export/users.csv', requireAdmin, (req, res) => res.type('text/csv').attachment('nudgelab-users.csv').send(D.exportUsersCsv()));
+router.get('/api/admin/export/payments.csv', requireAdmin, (req, res) => res.type('text/csv').attachment('nudgelab-payments.csv').send(D.exportPaymentsCsv()));
 
 // ---------------- Leads ----------------
 router.get('/api/businesses', (req, res) => {

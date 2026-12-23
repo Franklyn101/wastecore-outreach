@@ -12,7 +12,7 @@ function cfg() {
   };
 }
 const configured = () => { const c = cfg(); return !!(c.host && c.user && c.pass && c.from); };
-const brand = () => process.env.PLATFORM_NAME || 'Nudge';
+const brand = () => process.env.PLATFORM_NAME || 'NudgeLab';
 const baseUrl = () => (process.env.PUBLIC_URL || 'http://localhost:3000').replace(/\/$/, '');
 
 async function sendSystemEmail({ to, subject, text, html }) {
