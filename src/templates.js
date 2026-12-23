@@ -21,10 +21,12 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
 
-function email(business, settings, { step = 1, unsubUrl, clickUrl, pixelUrl }) {
-  const v = vars(business, settings);
+function email(business, settings, { step = 1, unsubUrl, clickUrl, pixelUrl, aiLine = '' }) {
+  const v = { ...vars(business, settings), ai: aiLine || '' };
   const subjTpl = step === 2 ? (settings.follow_subject_tpl || DEFAULT_FOLLOW_SUBJECT) : (settings.subject_tpl || DEFAULT_SUBJECT);
-  const bodyTpl = step === 2 ? (settings.follow_body_tpl || DEFAULT_FOLLOW_BODY) : (settings.body_tpl || DEFAULT_BODY);
+  let bodyTpl = step === 2 ? (settings.follow_body_tpl || DEFAULT_FOLLOW_BODY) : (settings.body_tpl || DEFAULT_BODY);
+  // If an AI opener was generated but the template has no {{ai}} slot, prepend it.
+  if (aiLine && !/\{\{ai\}\}/.test(bodyTpl)) bodyTpl = '{{ai}}\n\n' + bodyTpl;
   const subject = fill(subjTpl, v);
   const clean = fill(bodyTpl, v).replace(/\n{3,}/g, '\n\n').trim();
 

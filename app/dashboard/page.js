@@ -48,6 +48,8 @@ export default function Dashboard() {
   const [slimit, setSlimit] = useState('');
   const [live, setLive] = useState(false);
   // filters
+  const [icps, setIcps] = useState(null);
+  const [icpBusy, setIcpBusy] = useState(false);
   const [q, setQ] = useState('');
   const [farea, setFarea] = useState('');
   const [fcat, setFcat] = useState('');
@@ -176,6 +178,16 @@ export default function Dashboard() {
     try { const d = await api('/api/pay/init', { method: 'POST', body: '{}' }); if (d.url) window.location.href = d.url; }
     catch (e) { alert(/not set up/i.test(e.message) ? e.message : 'Could not start checkout: ' + e.message); }
   }
+  async function suggestICP() {
+    setIcpBusy(true);
+    try { const d = await api('/api/ai/icp', { method: 'POST', body: '{}' }); setIcps(d.icps || []); }
+    catch (e) { alert(e.message); }
+    setIcpBusy(false);
+  }
+  function applyIcp(i) {
+    setPlace(i.query || '');
+    setSelCats(new Set(i.categories || []));
+  }
   async function resendVerify() {
     try { const d = await api('/api/verify/resend', { method: 'POST', body: '{}' }); alert(d.already ? 'Your email is already confirmed.' : 'Confirmation email sent — check your inbox.'); }
     catch (e) { alert(e.message); }
@@ -259,6 +271,25 @@ export default function Dashboard() {
         <div className="panels">
           <div className="panel">
             <h3>1 · Find businesses</h3>
+            {me?.ai_enabled && (
+              <div style={{ marginBottom: 10 }}>
+                <button className="btn btn-ghost btn-sm" disabled={icpBusy} onClick={suggestICP}>✨ {icpBusy ? 'Thinking…' : 'Suggest who to target (AI)'}</button>
+                {icps && (icps.length ? (
+                  <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+                    {icps.map((i, n) => (
+                      <div key={n} style={{ background: 'var(--ink-3)', border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px' }}>
+                        <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                          <b style={{ color: 'var(--white)' }}>{i.label}</b>
+                          <span className="tag" style={{ background: 'rgba(255,201,60,.16)', color: 'var(--yellow)', borderColor: 'rgba(255,201,60,.4)' }}>{i.fit}% fit</span>
+                        </div>
+                        {i.why && <div className="muted" style={{ fontSize: 12.5, margin: '4px 0 8px' }}>{i.why}</div>}
+                        <button className="btn btn-primary btn-sm" onClick={() => applyIcp(i)}>Use this {i.query ? `· ${i.query}` : ''}</button>
+                      </div>
+                    ))}
+                  </div>
+                ) : <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>No suggestions — add your offer under Settings and try again.</div>)}
+              </div>
+            )}
             <div className="row mb">
               <input placeholder="Search any location — e.g. Accra, Ghana" style={{ flex: 1, minWidth: 220 }} value={place} onChange={(e) => setPlace(e.target.value)} />
             </div>

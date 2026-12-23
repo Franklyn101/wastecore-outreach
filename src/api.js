@@ -134,7 +134,14 @@ router.use((req, res, next) => {
   next();
 });
 
-router.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id), imapReady: D.imapReady(req.user.id), verify_required: verifyRequired(req.user), system_mail: M.configured() }));
+router.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id), imapReady: D.imapReady(req.user.id), ai_enabled: require('./ai').configured(), verify_required: verifyRequired(req.user), system_mail: M.configured() }));
+// AI: suggest ideal-customer profiles with fit scores from the user's offer/website
+router.post('/api/ai/icp', async (req, res) => {
+  const ai = require('./ai');
+  if (!ai.configured()) return res.status(400).json({ error: 'AI is not enabled on this server yet.' });
+  try { res.json({ icps: await ai.suggestICP({ settings: D.getSettings(req.user.id) }) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
 router.post('/api/verify/resend', async (req, res) => {
   if (!M.configured()) return res.status(400).json({ error: 'Email verification is not enabled yet.' });
   if (req.user.email_verified) return res.json({ ok: true, already: true });

@@ -11,8 +11,10 @@ export default function SettingsPage() {
   const [testMsg, setTestMsg] = useState({ text: '', cls: '' });
   const [imapMsg, setImapMsg] = useState({ text: '', cls: '' });
   const [preview, setPreview] = useState(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
 
   useEffect(() => { api('/api/settings').then(setS).catch(() => {}); }, []);
+  useEffect(() => { api('/api/me').then(d => setAiEnabled(!!d.ai_enabled)).catch(() => {}); }, []);
   const set = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const field = (k, props = {}) => <input value={s[k] || ''} onChange={set(k)} style={{ width: '100%' }} {...props} />;
 
@@ -111,6 +113,19 @@ export default function SettingsPage() {
               </pre>
             )}
           </div>
+
+          {aiEnabled && (
+            <div className="panel" style={{ marginBottom: 18 }}>
+              <h2 style={{ fontSize: 16 }}>AI personalization <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>— optional</span></h2>
+              <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>When on, NudgeLab writes a short tailored opening line for each lead (from its name, type, location and your offer) and adds it to the top of your email. Use the <Ph>{'{{ai}}'}</Ph> placeholder to control exactly where it goes.</p>
+              <label className="row" style={{ gap: 8, marginTop: 6 }}>
+                <input type="checkbox" checked={!!s.ai_personalize} onChange={(e) => setS({ ...s, ai_personalize: e.target.checked ? 1 : 0 })} />
+                <span>Write a personalized opener for each lead</span>
+              </label>
+              <label className="field">Extra guidance for the AI (optional)</label>
+              <input value={s.ai_instructions || ''} onChange={set('ai_instructions')} placeholder="e.g. keep it very casual; mention we're local to Bayelsa" style={{ width: '100%' }} />
+            </div>
+          )}
 
           <div className="row" style={{ position: 'sticky', bottom: 0, background: 'var(--ink)', padding: '14px 0' }}>
             <button type="submit" className="btn btn-primary">Save settings</button>

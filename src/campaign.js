@@ -52,6 +52,11 @@ async function run({ userId, step = 1, limit, categories, state, city, dryRun = 
   const where = city ? ` in ${city}, ${state}` : state ? ` in ${state}` : '';
   log(`${dryRun ? '[PREVIEW] ' : ''}Email step ${step}${where}: ${rows.length} to ${dryRun ? 'preview' : 'send'}${dryRun ? '' : ` (${dailyLeft} left today${q.pro ? '' : `, ${q.emails.left} on your plan`})`}`);
 
+  // Optional AI per-lead personalization (only when enabled and a key is configured)
+  const ai = require('./ai');
+  const aiOn = !!settings.ai_personalize && ai.configured();
+  if (aiOn) log('AI personalization is on — writing a tailored opener per lead.');
+
   let sent = 0, failed = 0;
   for (const [i, b] of rows.entries()) {
     try {
@@ -59,7 +64,9 @@ async function run({ userId, step = 1, limit, categories, state, city, dryRun = 
       const url = unsubUrl(b);
       const pixelUrl = trackOn() && t ? `${baseUrl()}/o/${t}.gif` : undefined;
       const clickUrl = trackOn() && t ? `${baseUrl()}/c/${t}` : undefined;
-      const m = templates.email(b, settings, { step, unsubUrl: url, clickUrl, pixelUrl });
+      let aiLine = '';
+      if (aiOn) { try { aiLine = await ai.personalizeLine({ business: b, settings }); } catch (e) { log(`  (AI opener skipped for ${b.name}: ${e.message})`); } }
+      const m = templates.email(b, settings, { step, unsubUrl: url, clickUrl, pixelUrl, aiLine });
       if (dryRun) { log(`\n--- ${b.name}${b.city ? ` (${b.city})` : ''} → ${b.email}\nSubject: ${m.subject}\n\n${m.text}`); continue; }
       const id = await sendEmail(settings, { to: b.email, ...m, unsubUrl: url });
       logMessage({ user_id: userId, business_id: b.id, channel: 'email', step, to_address: b.email, status: 'sent', provider_id: id, track_token: t });
