@@ -256,7 +256,7 @@ function isProNow(u) {
   if (!u || u.plan !== 'pro') return false;
   return !u.pro_until || u.pro_until > new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
-const publicUser = u => u && { id: u.id, email: u.email, name: u.name, plan: u.plan, pro_until: u.pro_until, pro: isProNow(u), is_admin: !!u.is_admin, email_verified: !!u.email_verified, created_at: u.created_at };
+const publicUser = u => u && { id: u.id, email: u.email, name: u.name, plan: u.plan, pro_until: u.pro_until, pro: isProNow(u), is_admin: !!u.is_admin, email_verified: !!u.email_verified, suspended: !!u.suspended, created_at: u.created_at };
 const getUser = id => publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
 // Admin perpetual Pro (no expiry); set plan 'free' clears it
 const setPlan = (id, plan) => db.prepare('UPDATE users SET plan = ?, pro_until = NULL WHERE id = ?').run(plan === 'pro' ? 'pro' : 'free', id);
@@ -293,7 +293,8 @@ function getSessionUser(token) {
   const s = db.prepare('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!s) return null;
   db.prepare("UPDATE sessions SET last_seen = datetime('now') WHERE token = ?").run(token);
-  return getUser(s.user_id);
+  const u = getUser(s.user_id);
+  return u && u.suspended ? null : u; // suspended accounts can't use an existing session
 }
 const destroySession = token => token && db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
 function deleteUser(id) { db.prepare('DELETE FROM users WHERE id = ?').run(id); } // cascades to leads, messages, searches, settings, sessions
@@ -507,16 +508,90 @@ function adminOverview() {
   };
 }
 function adminUsers() {
-  return db.prepare(`SELECT u.id, u.email, u.name, u.plan, u.pro_until, u.is_admin, u.created_at,
+  return db.prepare(`SELECT u.id, u.email, u.name, u.plan, u.pro_until, u.is_admin, u.suspended, u.email_verified, u.created_at,
       (SELECT COUNT(*) FROM businesses b WHERE b.user_id = u.id) AS leads,
       (SELECT COUNT(*) FROM messages m WHERE m.user_id = u.id AND m.channel='email' AND m.status='sent') AS emails,
       (SELECT MAX(sent_at) FROM messages m WHERE m.user_id = u.id) AS last_send
-    FROM users u ORDER BY u.id DESC`).all().map(u => ({ ...u, is_admin: !!u.is_admin, pro: isProNow(u) }));
+    FROM users u ORDER BY u.id DESC`).all().map(u => ({ ...u, is_admin: !!u.is_admin, suspended: !!u.suspended, email_verified: !!u.email_verified, pro: isProNow(u) }));
 }
 function adminPayments() {
   return db.prepare(`SELECT p.id, p.reference, p.amount, p.currency, p.days, p.status, p.created_at, p.paid_at, u.email
     FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT 100`).all();
 }
+// Full picture of one user, for the admin detail drawer
+function adminUserDetail(id) {
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!u) return null;
+  const n = sql => db.prepare(sql).get(id).n;
+  const s = getSettings(id);
+  return {
+    user: publicUser(u),
+    counts: {
+      leads: n('SELECT COUNT(*) n FROM businesses WHERE user_id = ?'),
+      with_email: n('SELECT COUNT(*) n FROM businesses WHERE user_id = ? AND email IS NOT NULL'),
+      searches: n('SELECT COUNT(*) n FROM searches WHERE user_id = ?'),
+      emails_sent: n("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel='email' AND status='sent'"),
+      opened: n('SELECT COUNT(*) n FROM messages WHERE user_id = ? AND opened_at IS NOT NULL'),
+      clicked: n('SELECT COUNT(*) n FROM messages WHERE user_id = ? AND clicked_at IS NOT NULL'),
+      opted_out: n('SELECT COUNT(*) n FROM businesses WHERE user_id = ? AND opted_out = 1'),
+    },
+    email_ready: emailReady(id),
+    from: s.email_from || null,
+    last_send: db.prepare('SELECT MAX(sent_at) m FROM messages WHERE user_id = ?').get(id).m,
+    payments: db.prepare('SELECT reference, amount, currency, days, status, created_at FROM payments WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(id),
+  };
+}
+// Reversible block: suspended users can't log in and their sessions stop working
+function suspendUser(id, val) {
+  db.prepare('UPDATE users SET suspended = ? WHERE id = ?').run(val ? 1 : 0, id);
+  if (val) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+}
+// Set an exact Pro expiry (ISO date) or perpetual Pro when date is empty
+function setProUntil(id, date) {
+  if (!date) return db.prepare("UPDATE users SET plan='pro', pro_until=NULL WHERE id=?").run(id);
+  const iso = new Date(date).toISOString().replace('T', ' ').slice(0, 19);
+  if (isNaN(new Date(date))) throw new Error('Invalid date');
+  db.prepare("UPDATE users SET plan='pro', pro_until=? WHERE id=?").run(iso, id);
+}
+// Platform configuration & health (job-running state is merged in by the API layer)
+function adminConfig() {
+  const fs = require('fs'); const st = storageInfo();
+  let db_bytes = 0; try { db_bytes = fs.statSync(st.file).size; } catch {}
+  return {
+    storage: st, db_bytes,
+    mailer: !!(process.env.PLATFORM_SMTP_HOST && process.env.PLATFORM_SMTP_USER),
+    paystack: !!process.env.PAYSTACK_SECRET_KEY,
+    google: !!process.env.GOOGLE_PLACES_API_KEY,
+    require_verification: process.env.REQUIRE_EMAIL_VERIFICATION !== 'off',
+    public_url: process.env.PUBLIC_URL || null,
+    counts: {
+      users: db.prepare('SELECT COUNT(*) n FROM users').get().n,
+      suspended: db.prepare('SELECT COUNT(*) n FROM users WHERE suspended=1').get().n,
+      verified: db.prepare('SELECT COUNT(*) n FROM users WHERE email_verified=1').get().n,
+    },
+  };
+}
+// Signups (14d) and revenue (30d) by day, plus free→pro conversion
+function adminGrowth() {
+  return {
+    signups: db.prepare("SELECT date(created_at) d, COUNT(*) n FROM users WHERE created_at > datetime('now','-14 days') GROUP BY date(created_at) ORDER BY d").all(),
+    revenue: db.prepare("SELECT date(created_at) d, IFNULL(SUM(amount),0) n FROM payments WHERE status='success' AND created_at > datetime('now','-30 days') GROUP BY date(created_at) ORDER BY d").all(),
+    users: db.prepare('SELECT COUNT(*) n FROM users').get().n,
+    pro: db.prepare("SELECT COUNT(*) n FROM users WHERE plan='pro' AND (pro_until IS NULL OR pro_until > ?)").get(nowStr()).n,
+  };
+}
+// Audit log of admin actions
+function logAdmin(adminId, adminEmail, action, targetId, detail) {
+  try { db.prepare('INSERT INTO admin_actions (admin_id, admin_email, action, target_id, detail) VALUES (?,?,?,?,?)').run(adminId, adminEmail, action, targetId || null, detail || null); } catch (e) { console.error('audit:', e.message); }
+}
+const adminAudit = () => db.prepare('SELECT * FROM admin_actions ORDER BY id DESC LIMIT 100').all();
+
+// CSV exports
+const csvCell = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+const toCsv = (head, rows) => [head.join(','), ...rows.map(r => head.map(h => csvCell(r[h])).join(','))].join('\n');
+const exportUsersCsv = () => toCsv(['id', 'email', 'name', 'plan', 'pro', 'pro_until', 'is_admin', 'suspended', 'email_verified', 'leads', 'emails', 'last_send', 'created_at'], adminUsers());
+const exportPaymentsCsv = () => toCsv(['id', 'email', 'reference', 'amount', 'currency', 'days', 'status', 'created_at', 'paid_at'],
+  db.prepare('SELECT p.id, u.email, p.reference, p.amount, p.currency, p.days, p.status, p.created_at, p.paid_at FROM payments p LEFT JOIN users u ON u.id=p.user_id ORDER BY p.id DESC').all());
 
 function storageInfo() {
   const file = db.prepare('PRAGMA database_list').all().find(d => d.name === 'main')?.file || '';
@@ -548,7 +623,10 @@ function migrateLegacy() {
   }
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('accounts_migrated', datetime('now'))").run();
 }
-ensureCols('users', [['pro_until', 'TEXT'], ['email_verified', 'INTEGER DEFAULT 0'], ['verified_at', 'TEXT']]); // older accounts DB may predate these
+ensureCols('users', [['pro_until', 'TEXT'], ['email_verified', 'INTEGER DEFAULT 0'], ['verified_at', 'TEXT'], ['suspended', 'INTEGER DEFAULT 0']]); // older accounts DB may predate these
+db.exec(`CREATE TABLE IF NOT EXISTS admin_actions (
+  id INTEGER PRIMARY KEY, admin_id INTEGER, admin_email TEXT, action TEXT,
+  target_id INTEGER, detail TEXT, at TEXT DEFAULT (datetime('now')))`);
 // Encrypt any SMTP passwords that were stored in plain text before encryption existed
 for (const r of db.prepare("SELECT user_id, smtp_pass FROM user_settings WHERE smtp_pass IS NOT NULL AND smtp_pass <> '' AND smtp_pass NOT LIKE 'enc:v1:%'").all()) {
   db.prepare('UPDATE user_settings SET smtp_pass = ? WHERE user_id = ?').run(encryptSecret(r.smtp_pass), r.user_id);
@@ -583,6 +661,7 @@ module.exports = {
   getSettings, saveSettings, getSmtpConfig, emailReady, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
   trackOpen, trackClick, trackProviderStatus, storageInfo,
-  adminOverview, adminUsers, adminPayments,
+  adminOverview, adminUsers, adminPayments, adminUserDetail, suspendUser, setProUntil,
+  adminConfig, adminGrowth, logAdmin, adminAudit, exportUsersCsv, exportPaymentsCsv,
   DEFAULT_SUBJECT, DEFAULT_BODY, DEFAULT_FOLLOW_SUBJECT, DEFAULT_FOLLOW_BODY,
 };

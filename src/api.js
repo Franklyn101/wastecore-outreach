@@ -118,6 +118,7 @@ router.post('/api/login', (req, res) => {
   if (wait) return res.status(429).json({ error: `Too many attempts. Try again in about ${Math.ceil(wait / 60)} minute(s).` });
   const user = D.verifyLogin(email, password);
   if (!user) { noteFail(idKey, 6); noteFail(ipKey, 30); return res.status(401).json({ error: 'Wrong email or password' }); }
+  if (user.suspended) return res.status(403).json({ error: 'This account has been suspended. Please contact support.' });
   clearFail(idKey);
   setSessionCookie(req, res, D.createSession(user.id));
   res.json({ ok: true, user });
@@ -208,22 +209,69 @@ router.get('/api/admin/payments', requireAdmin, (req, res) => res.json(D.adminPa
 router.post('/api/admin/users/:id/plan', requireAdmin, (req, res) => {
   const id = Number(req.params.id);
   if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) return res.status(404).json({ error: 'No such user' });
-  if (req.body?.days) D.grantPro(id, Number(req.body.days));
-  else D.setPlan(id, req.body?.plan === 'pro' ? 'pro' : 'free');
+  if (req.body?.days) { D.grantPro(id, Number(req.body.days)); D.logAdmin(req.user.id, req.user.email, 'grant_pro_days', id, `${Number(req.body.days)}d`); }
+  else { const plan = req.body?.plan === 'pro' ? 'pro' : 'free'; D.setPlan(id, plan); D.logAdmin(req.user.id, req.user.email, 'set_plan', id, plan); }
   res.json({ ok: true });
 });
 router.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
   const id = Number(req.params.id);
   if (id === req.user.id) return res.status(400).json({ error: "You can't delete your own admin account here." });
+  const u = D.getUser(id);
   D.deleteUser(id);
+  D.logAdmin(req.user.id, req.user.email, 'delete_user', id, u?.email);
   res.json({ ok: true });
 });
 router.post('/api/admin/plan', requireAdmin, (req, res) => {
   const u = db.prepare('SELECT id FROM users WHERE email = ?').get(String(req.body?.email || '').toLowerCase());
   if (!u) return res.status(404).json({ error: 'No such user' });
-  D.setPlan(u.id, req.body?.plan === 'pro' ? 'pro' : 'free');
+  const plan = req.body?.plan === 'pro' ? 'pro' : 'free';
+  D.setPlan(u.id, plan); D.logAdmin(req.user.id, req.user.email, 'set_plan', u.id, plan);
   res.json({ ok: true });
 });
+// One user's full detail (for the admin drawer)
+router.get('/api/admin/users/:id', requireAdmin, (req, res) => {
+  const d = D.adminUserDetail(Number(req.params.id));
+  if (!d) return res.status(404).json({ error: 'No such user' });
+  res.json(d);
+});
+// Suspend / unsuspend (reversible block)
+router.post('/api/admin/users/:id/suspend', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (id === req.user.id) return res.status(400).json({ error: "You can't suspend your own account." });
+  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) return res.status(404).json({ error: 'No such user' });
+  const val = !!req.body?.suspended;
+  D.suspendUser(id, val); D.logAdmin(req.user.id, req.user.email, val ? 'suspend' : 'unsuspend', id, null);
+  res.json({ ok: true });
+});
+// Set a new password for a user (support)
+router.post('/api/admin/users/:id/password', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) return res.status(404).json({ error: 'No such user' });
+  try { D.setUserPassword(id, req.body?.password); D.logAdmin(req.user.id, req.user.email, 'reset_password', id, null); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Resend the verification email to a user
+router.post('/api/admin/users/:id/resend-verify', requireAdmin, async (req, res) => {
+  if (!M.configured()) return res.status(400).json({ error: 'Platform mailer is not configured.' });
+  const u = D.getUser(Number(req.params.id));
+  if (!u) return res.status(404).json({ error: 'No such user' });
+  if (u.email_verified) return res.json({ ok: true, already: true });
+  try { await M.sendVerify(u.email, `${M.baseUrl()}/verify?token=${D.createEmailToken(u.id, 'verify')}`); D.logAdmin(req.user.id, req.user.email, 'resend_verify', u.id, null); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Set an exact Pro expiry (empty date = perpetual Pro)
+router.post('/api/admin/users/:id/pro-until', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) return res.status(404).json({ error: 'No such user' });
+  try { D.setProUntil(id, req.body?.date || ''); D.logAdmin(req.user.id, req.user.email, 'set_pro_until', id, req.body?.date || 'perpetual'); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Config & health (adds live background-job state)
+router.get('/api/admin/config', requireAdmin, (req, res) => res.json({ ...D.adminConfig(), job: { running: job.running, name: job.name } }));
+router.get('/api/admin/growth', requireAdmin, (req, res) => res.json(D.adminGrowth()));
+router.get('/api/admin/audit', requireAdmin, (req, res) => res.json(D.adminAudit()));
+router.get('/api/admin/export/users.csv', requireAdmin, (req, res) => res.type('text/csv').attachment('nudge-users.csv').send(D.exportUsersCsv()));
+router.get('/api/admin/export/payments.csv', requireAdmin, (req, res) => res.type('text/csv').attachment('nudge-payments.csv').send(D.exportPaymentsCsv()));
 
 // ---------------- Leads ----------------
 router.get('/api/businesses', (req, res) => {
