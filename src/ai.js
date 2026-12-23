@@ -54,10 +54,11 @@ async function suggestICP({ settings }) {
     + '3 to 5 items, best fit first. No prose outside the JSON.';
   const user = `What I offer: ${settings.offer || '(not specified)'}`
     + (settings.website ? `\nWebsite: ${settings.website}` : '')
-    + (settings.sender_name ? `\nBusiness: ${settings.sender_name}` : '');
-  const raw = await complete(sys, user, { json: true, maxTokens: 700 });
-  let parsed;
-  try { parsed = JSON.parse(raw); } catch { throw new Error('AI returned an unreadable response — try again.'); }
+    + (settings.sender_name ? `\nBusiness: ${settings.sender_name}` : '')
+    + '\n\nReturn ONLY the JSON object, no markdown fences and no other text.';
+  const raw = await complete(sys, user, { maxTokens: 1000 });
+  const parsed = extractJson(raw);
+  if (!parsed) throw new Error('AI returned an unreadable response — try again.');
   const icps = Array.isArray(parsed) ? parsed : (parsed.icps || parsed.ICPs || []);
   return icps.slice(0, 5).map(i => ({
     label: String(i.label || i.name || '').slice(0, 80),
@@ -66,6 +67,18 @@ async function suggestICP({ settings }) {
     query: String(i.query || '').slice(0, 120),
     categories: Array.isArray(i.categories) ? i.categories.slice(0, 6) : [],
   })).filter(i => i.label);
+}
+
+// Pull a JSON value out of a model response, tolerating code fences / stray prose.
+function extractJson(s) {
+  if (!s) return null;
+  s = s.replace(/```(?:json)?/gi, '').trim();
+  try { return JSON.parse(s); } catch {}
+  const o1 = s.indexOf('{'), o2 = s.lastIndexOf('}');
+  if (o1 >= 0 && o2 > o1) { try { return JSON.parse(s.slice(o1, o2 + 1)); } catch {} }
+  const a1 = s.indexOf('['), a2 = s.lastIndexOf(']');
+  if (a1 >= 0 && a2 > a1) { try { return JSON.parse(s.slice(a1, a2 + 1)); } catch {} }
+  return null;
 }
 
 const info = () => ({ configured: configured(), base: BASE(), model: MODEL() });
