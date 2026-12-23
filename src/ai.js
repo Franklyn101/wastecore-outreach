@@ -48,6 +48,9 @@ async function personalizeLine({ business, settings }) {
 
 // 3–5 ideal-customer profiles with fit scores, from the user's offer/website.
 async function suggestICP({ settings }) {
+  if (!settings.offer && !settings.site_summary) {
+    throw new Error('Add your offer (or click “Learn my niche from my website”) in Settings first.');
+  }
   const sys = 'You are a B2B go-to-market analyst. Given what a business sells, propose ideal customer '
     + 'profiles to cold-email. Return STRICT JSON: {"icps":[{"label","why","fit","query","categories"}]}. '
     + '"fit" is 0-100 (how strong a fit). "query" is a short business-search phrase like "hotels in Lagos, Nigeria". '
@@ -61,14 +64,24 @@ async function suggestICP({ settings }) {
   const raw = await complete(sys, user, { maxTokens: 1000 });
   const parsed = extractJson(raw);
   if (!parsed) throw new Error('AI returned an unreadable response — try again.');
-  const icps = Array.isArray(parsed) ? parsed : (parsed.icps || parsed.ICPs || []);
-  return icps.slice(0, 5).map(i => ({
-    label: String(i.label || i.name || '').slice(0, 80),
-    why: String(i.why || i.reason || '').slice(0, 240),
-    fit: Math.max(0, Math.min(100, Math.round(Number(i.fit ?? i.score ?? 0)))),
-    query: String(i.query || '').slice(0, 120),
-    categories: Array.isArray(i.categories) ? i.categories.slice(0, 6) : [],
-  })).filter(i => i.label);
+  // The list may be a bare array, under a known key, or under some other key.
+  let list = Array.isArray(parsed) ? parsed
+    : (parsed.icps || parsed.ICPs || parsed.profiles || parsed.segments || parsed.results || parsed.data);
+  if (!Array.isArray(list)) list = Object.values(parsed).find(v => Array.isArray(v));
+  list = Array.isArray(list) ? list : [];
+  const arr = (v) => Array.isArray(v) ? v : (v ? [v] : []);
+  const out = list.map(i => ({
+    label: String(i.label || i.name || i.title || i.profile || i.segment || i.industry || '').slice(0, 80),
+    why: String(i.why || i.reason || i.rationale || i.description || i.notes || '').slice(0, 240),
+    fit: Math.max(0, Math.min(100, Math.round(Number(i.fit ?? i.score ?? i.fit_score ?? i.match ?? 0)) || 0)),
+    query: String(i.query || i.search || i.search_query || i.q || '').slice(0, 120),
+    categories: arr(i.categories || i.category).slice(0, 6),
+  })).filter(i => i.label).slice(0, 5);
+  if (!out.length) {
+    console.error('ICP parse yielded nothing. Raw:', raw.slice(0, 400));
+    throw new Error('The AI gave no usable suggestions — try again, or add more detail to your offer. (got: ' + raw.replace(/\s+/g, ' ').slice(0, 140) + '…)');
+  }
+  return out;
 }
 
 // Pull a JSON value out of a model response, tolerating code fences / stray prose.
