@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import TopBar from '../../components/TopBar';
+import Icon from '../../components/Icon';
 import { api, when } from '../../lib/api';
 import { toast } from '../../lib/toast';
 
@@ -82,7 +83,7 @@ export default function AdminPage() {
       <TopBar active="admin" />
       <main className="wrap" style={{ padding: '24px' }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2>🛠 Admin</h2>
+          <h2><Icon name="admin" size={20} /> Admin</h2>
           <div className="row">
             <a className="btn btn-ghost btn-sm" href="/api/admin/export/users.csv">Export users</a>
             <a className="btn btn-ghost btn-sm" href="/api/admin/export/payments.csv">Export payments</a>
@@ -183,7 +184,7 @@ export default function AdminPage() {
                 <>
                   <div className="row" style={{ justifyContent: 'space-between' }}>
                     <h3 style={{ fontSize: 17 }}>{u.email}</h3>
-                    <button className="btn btn-ghost btn-sm" onClick={() => setSel(null)}>✕</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setSel(null)}><Icon name="x" /></button>
                   </div>
                   <div className="row" style={{ gap: 6, margin: '4px 0 14px' }}>
                     {u.is_admin && <Pill kind="pro">admin</Pill>}

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import TopBar from '../../components/TopBar';
+import Icon from '../../components/Icon';
 import { api } from '../../lib/api';
 
 const CATS = {
@@ -52,7 +53,7 @@ export default function AddPage() {
     <>
       <TopBar active="add" />
       <main className="wrap" style={{ maxWidth: 560, padding: '24px' }}>
-        <h2 style={{ marginBottom: 4 }}>＋ Quick add</h2>
+        <h2 style={{ marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}><Icon name="plus" size={20} /> Quick add</h2>
         <p className="muted" style={{ marginTop: 0 }}>Add a business you found on the ground — handy on your phone.</p>
         <form onSubmit={submit} autoComplete="off">
           <label className="field">Business name *</label>

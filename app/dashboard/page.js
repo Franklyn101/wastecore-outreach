@@ -1,12 +1,13 @@
 'use client';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import TopBar from '../../components/TopBar';
+import Icon from '../../components/Icon';
 import { api, when } from '../../lib/api';
 import { toast } from '../../lib/toast';
 
 const STATUSES = ['new', 'contacted', 'replied', 'interested', 'customer', 'not_interested'];
 const SRC = { osm: 'OpenStreetMap', google: 'Google', csv: 'CSV import' };
-const ICON = { email: '✉️', whatsapp: '💬', sms: '📱' };
+const ICON = { email: 'mail', whatsapp: 'chat', sms: 'phone' };
 const ls = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -20,7 +21,7 @@ function MsgBadge({ m }) {
     if (m.opened_at) tags.push(<i className="o" key="o" title={'first ' + when(m.opened_at)}>{m.channel === 'whatsapp' ? 'read' : 'opened'}{m.open_count > 1 ? ' ×' + m.open_count : ''}</i>);
     if (m.clicked_at) tags.push(<i className="c" key="c" title={'first ' + when(m.clicked_at)}>clicked{m.click_count > 1 ? ' ×' + m.click_count : ''}</i>);
   }
-  return <span className="ev" title={'sent ' + when(m.sent_at)}>{ICON[m.channel]} {m.step === 2 ? 'follow-up' : 'sent'}{tags}</span>;
+  return <span className="ev" title={'sent ' + when(m.sent_at)}><Icon name={ICON[m.channel]} size={13} /> {m.step === 2 ? 'follow-up' : 'sent'}{tags}</span>;
 }
 
 export default function Dashboard() {
@@ -230,9 +231,9 @@ export default function Dashboard() {
       <TopBar active="dashboard" />
       <main className="wrap" style={{ padding: '20px 24px' }}>
         {/* notices */}
-        {me?.verify_required && <div className="notice warn">✉️ Please confirm your email to start sending. Check your inbox, or <a href="#" onClick={(e) => { e.preventDefault(); resendVerify(); }}>resend the link</a>.</div>}
-        {me && !me.emailReady && <div className="notice">✉️ Email isn&apos;t set up yet — <a href="/settings">add your email details</a> so you can send. You can still find and collect leads now.</div>}
-        {quota?.pro && <div className="notice"><div className="quota"><span>⭐ <b>Pro plan</b> — unlimited leads and emails{quota.pro_until ? ` · until ${when(quota.pro_until)}` : ''}</span></div></div>}
+        {me?.verify_required && <div className="notice warn"><Icon name="warn" /> Please confirm your email to start sending. Check your inbox, or <a href="#" onClick={(e) => { e.preventDefault(); resendVerify(); }}>resend the link</a>.</div>}
+        {me && !me.emailReady && <div className="notice"><Icon name="mail" /> Email isn&apos;t set up yet — <a href="/settings">add your email details</a> so you can send. You can still find and collect leads now.</div>}
+        {quota?.pro && <div className="notice"><div className="quota"><span><Icon name="star" /> <b>Pro plan</b> — unlimited leads and emails{quota.pro_until ? ` · until ${when(quota.pro_until)}` : ''}</span></div></div>}
         {quota && !quota.pro && (
           <div className={'notice' + (quota.leads.left <= 10 || quota.emails.left <= 5 ? ' warn' : '')}>
             <div className="quota">
@@ -250,7 +251,7 @@ export default function Dashboard() {
 
         {/* storage banner */}
         {health && !health.persistent && (
-          <div className="banner"><span className="t">⚠ Your leads are not being saved permanently</span>{health.problem}
+          <div className="banner"><span className="t"><Icon name="warn" /> Your leads are not being saved permanently</span>{health.problem}
             <br /><small>Fix: in Railway, attach a Volume at <code>/data</code>, then add <code>DB_PATH=/data/outreach.db</code>.</small></div>
         )}
 
@@ -261,7 +262,7 @@ export default function Dashboard() {
             <tbody>
               {emailRows.length ? emailRows.map((r) => {
                 const pct = (a, b) => (b ? Math.round(a * 100 / b) + '%' : '—');
-                return <tr key={r.channel}><td>✉️ Email</td><td>{r.sent}</td><td><small>n/a</small></td>
+                return <tr key={r.channel}><td><Icon name="mail" size={13} /> Email</td><td>{r.sent}</td><td><small>n/a</small></td>
                   <td>{r.opened} <small>({pct(r.opened, r.sent)})</small></td><td>{r.clicked} <small>({pct(r.clicked, r.sent)})</small></td></tr>;
               }) : <tr><td colSpan={5}><small>Nothing sent yet.</small></td></tr>}
             </tbody>
@@ -274,7 +275,7 @@ export default function Dashboard() {
             <h3>1 · Find businesses</h3>
             {me?.ai_enabled && (
               <div style={{ marginBottom: 10 }}>
-                <button className="btn btn-ghost btn-sm" disabled={icpBusy} onClick={suggestICP}>✨ {icpBusy ? 'Thinking…' : 'Suggest who to target (AI)'}</button>
+                <button className="btn btn-ghost btn-sm" disabled={icpBusy} onClick={suggestICP}><Icon name="sparkles" /> {icpBusy ? 'Thinking…' : 'Suggest who to target (AI)'}</button>
                 {icps && (icps.length ? (
                   <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
                     {icps.map((i, n) => (
@@ -337,7 +338,7 @@ export default function Dashboard() {
             <small className="muted">Unticked = preview only. Only businesses with an email are contacted. Edit your message under <a href="/settings" style={{ color: 'var(--yellow)' }}>Settings</a>.</small>
             <h3 className="mt">3 · Check for replies</h3>
             <div className="row">
-              <button className="btn btn-ghost btn-sm" onClick={() => (me?.imapReady ? job('replies', {}) : (window.location.href = '/settings'))}>↩ Check replies now</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => (me?.imapReady ? job('replies', {}) : (window.location.href = "/settings"))}><Icon name="reply" /> Check replies now</button>
               <small className="muted">{me?.imapReady ? 'Scans your inbox and marks leads who replied — follow-ups to them stop automatically.' : 'Add your inbox (IMAP) under Settings to auto-detect replies.'}</small>
             </div>
           </div>
@@ -365,7 +366,7 @@ export default function Dashboard() {
                     <td><small>{h.with_phone} / {h.with_email}</small></td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {!!h.found && <><button className="btn btn-ghost btn-sm" onClick={() => openSearch(h.id)}>View</button> <a className="btn btn-ghost btn-sm" href={`/api/export.csv?search=${h.id}`}>CSV</a> </>}
-                      <button className="btn btn-ghost btn-sm" title="Remove from history" onClick={() => removeSearch(h.id)}>✕</button>
+                      <button className="btn btn-ghost btn-sm" title="Remove from history" onClick={() => removeSearch(h.id)}><Icon name="x" size={13} /></button>
                     </td>
                   </tr>
                 )) : <tr><td colSpan={7}><small>No searches yet. Pick a state and click Search.</small></td></tr>}
@@ -376,7 +377,7 @@ export default function Dashboard() {
 
         {/* leads filters */}
         <div className="row mb" id="leads">
-          {active && <span className="chip-active">Showing: {activeHist ? `${SRC[activeHist.source]} · ${[activeHist.city, activeHist.state].filter(Boolean).join(', ')} · ${when(activeHist.started_at)}` : 'search #' + active}<button onClick={() => setActive(null)} title="Show all leads">✕</button></span>}
+          {active && <span className="chip-active">Showing: {activeHist ? `${SRC[activeHist.source]} · ${[activeHist.city, activeHist.state].filter(Boolean).join(', ')} · ${when(activeHist.started_at)}` : 'search #' + active}<button onClick={() => setActive(null)} title="Show all leads"><Icon name="x" size={13} /></button></span>}
           <input placeholder="Search name, address, email" value={q} onChange={(e) => onQ(e.target.value)} />
           <select value={farea} onChange={(e) => setFarea(e.target.value)}>
             <option value="">All areas</option>
@@ -405,13 +406,13 @@ export default function Dashboard() {
                 const findQ = encodeURIComponent(`${b.name} ${b.city || b.state || ''} Nigeria phone number`);
                 return (
                   <tr key={b.id}>
-                    <td><b>{b.name}</b>{b.address && <><br /><small>{b.address}</small></>}{b.state && <><br /><small>📍 {[b.city, b.state].filter(Boolean).join(', ')}</small></>}{b.website && <><br /><small><a href={b.website} target="_blank" rel="noreferrer" style={{ color: 'var(--yellow)' }}>website</a></small></>}</td>
+                    <td><b>{b.name}</b>{b.address && <><br /><small>{b.address}</small></>}{b.state && <><br /><small><Icon name="pin" size={11} /> {[b.city, b.state].filter(Boolean).join(', ')}</small></>}{b.website && <><br /><small><a href={b.website} target="_blank" rel="noreferrer" style={{ color: 'var(--yellow)' }}>website</a></small></>}</td>
                     <td><span className="tag">{b.category}</span></td>
                     <td>
                       {b.phone ? <>{b.phone}{b.whatsapp && <small> (mobile)</small>}</> : <input className="input ci" placeholder="Phone" defaultValue="" onBlur={(e) => saveContact(b.id, 'phone', e.target.value, e.target)} />}
                       <br />
                       {b.email ? b.email : <input className="input ci" placeholder="Email" defaultValue="" onBlur={(e) => saveContact(b.id, 'email', e.target.value, e.target)} />}
-                      {(!b.phone || !b.email) && <><br /><a className="find" href={`https://www.google.com/search?q=${findQ}`} target="_blank" rel="noreferrer">🔍 Find</a></>}
+                      {(!b.phone || !b.email) && <><br /><a className="find" href={`https://www.google.com/search?q=${findQ}`} target="_blank" rel="noreferrer"><Icon name="search" size={12} /> Find</a></>}
                     </td>
                     <td>{(b.messages || []).length ? b.messages.map((m, i) => <div key={i}><MsgBadge m={m} /></div>) : <small>—</small>}</td>
                     <td>{b.opted_out ? <span className="opt">opted out</span> : (

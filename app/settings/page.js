@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import TopBar from '../../components/TopBar';
+import Icon from '../../components/Icon';
 import { api } from '../../lib/api';
 import { toast } from '../../lib/toast';
 
@@ -80,7 +81,7 @@ export default function SettingsPage() {
             <label className="field">Website (optional)</label>{field('website', { placeholder: 'e.g. wastecore.com.ng' })}
             {aiEnabled && (
               <>
-                <p style={{ marginTop: 8 }}><button type="button" className="btn btn-ghost btn-sm" disabled={learnBusy} onClick={learnSite}>✨ {learnBusy ? 'Reading your site…' : 'Learn my niche from my website'}</button> <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>Reads your site so AI emails and target suggestions fit what you do.</span></p>
+                <p style={{ marginTop: 8 }}><button type="button" className="btn btn-ghost btn-sm" disabled={learnBusy} onClick={learnSite}><Icon name="sparkles" /> {learnBusy ? 'Reading your site…' : 'Learn my niche from my website'}</button> <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>Reads your site so AI emails and target suggestions fit what you do.</span></p>
                 <label className="field">What your business does <span className="muted" style={{ fontWeight: 400 }}>(used by AI — auto-filled from your site, editable)</span></label>
                 <textarea value={s.site_summary || ''} onChange={set('site_summary')} placeholder="Click “Learn my niche” above, or write a short description of what you sell and who you sell to." style={{ width: '100%', minHeight: 72, resize: 'vertical' }} />
               </>
