@@ -227,13 +227,18 @@ Best regards,
 {{sender_name}}
 {{website}}`;
 
+// Emails listed in ADMIN_EMAILS (comma-separated) are always treated as admins.
+const ADMIN_EMAILS = new Set((process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+const isAdminEmail = email => ADMIN_EMAILS.has(String(email || '').trim().toLowerCase());
+
 function createUser({ email, password, name, plan, is_admin }) {
   email = String(email || '').trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter a valid email address');
   if (String(password || '').length < 8) throw new Error('Password must be at least 8 characters');
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new Error('That email is already registered — try logging in');
+  const admin = is_admin || isAdminEmail(email) ? 1 : 0;
   const r = db.prepare('INSERT INTO users (email, password_hash, name, plan, is_admin) VALUES (?, ?, ?, ?, ?)')
-    .run(email, hashPassword(password), name || null, plan || 'free', is_admin ? 1 : 0);
+    .run(email, hashPassword(password), name || null, plan || 'free', admin);
   const id = Number(r.lastInsertRowid);
   db.prepare(`INSERT INTO user_settings (user_id, sender_name, subject_tpl, body_tpl, follow_subject_tpl, follow_body_tpl, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`)
@@ -242,7 +247,10 @@ function createUser({ email, password, name, plan, is_admin }) {
 }
 function verifyLogin(email, password) {
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email || '').trim().toLowerCase());
-  return u && checkPassword(password, u.password_hash) ? publicUser(u) : null;
+  if (!u || !checkPassword(password, u.password_hash)) return null;
+  // Promote to admin if listed in ADMIN_EMAILS (covers accounts created before the flag was set)
+  if (isAdminEmail(u.email) && !u.is_admin) { db.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(u.id); u.is_admin = 1; }
+  return publicUser(u);
 }
 function isProNow(u) {
   if (!u || u.plan !== 'pro') return false;
@@ -546,6 +554,11 @@ for (const r of db.prepare("SELECT user_id, smtp_pass FROM user_settings WHERE s
   db.prepare('UPDATE user_settings SET smtp_pass = ? WHERE user_id = ?').run(encryptSecret(r.smtp_pass), r.user_id);
 }
 migrateLegacy();
+// Promote any existing accounts whose email is listed in ADMIN_EMAILS
+if (ADMIN_EMAILS.size) {
+  const q = [...ADMIN_EMAILS].map(() => '?').join(',');
+  try { db.prepare(`UPDATE users SET is_admin = 1 WHERE lower(email) IN (${q})`).run(...ADMIN_EMAILS); } catch (e) { console.error('admin promote:', e.message); }
+}
 db.exec("UPDATE searches SET status='failed', error='App restarted', finished_at=datetime('now') WHERE status='running'");
 
 module.exports = {
