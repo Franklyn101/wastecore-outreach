@@ -30,7 +30,7 @@ a{color:inherit}
 /* app top bar */
 .topbar{background:var(--ink-2);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:30}
 .topbar .wrap{display:flex;align-items:center;gap:16px;height:60px}
-.brand{display:flex;align-items:center;gap:10px;font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:18px;color:var(--white);text-decoration:none}
+.brand{display:flex;align-items:center;gap:9px;font-family:"Archivo","Space Grotesk",sans-serif;font-weight:900;letter-spacing:-.02em;font-size:19px;color:var(--white);text-decoration:none}
 .brand .mark{width:28px;height:28px;border-radius:7px;background:var(--yellow);display:grid;place-items:center;color:var(--ink)}
 .brand .mark svg{width:17px;height:17px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .navlinks{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:14px}

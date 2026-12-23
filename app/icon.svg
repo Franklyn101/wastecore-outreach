@@ -2,12 +2,7 @@
   <rect width="100" height="100" rx="24" fill="#2b2d31"/>
   <g transform="translate(14,14) scale(0.72)">
     <circle cx="50" cy="50" r="40" fill="none" stroke="#d9dadc" stroke-width="7"/>
-    <g stroke="#f7f8f9" stroke-width="8.5" stroke-linecap="round" fill="none">
-      <line x1="37" y1="36" x2="37" y2="64"/>
-      <line x1="63" y1="36" x2="63" y2="64"/>
-      <line x1="37" y1="36" x2="63" y2="64"/>
-    </g>
-    <path d="M26 70 Q50 80 74 66" fill="none" stroke="#ffc93c" stroke-width="7" stroke-linecap="round"/>
-    <path d="M74 66 l-9 1 l5 7 z" fill="#ffc93c"/>
+    <path d="M22 71 C42 61 62 61 80 49 C64 67 42 75 22 71 Z" fill="#ffc93c"/>
+    <path d="M33 66 L33 34 L44 34 L57 52 L57 34 L67 34 L67 66 L56 66 L43 48 L43 66 Z" fill="#f7f8f9"/>
   </g>
 </svg>
