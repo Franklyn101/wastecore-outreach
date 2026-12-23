@@ -142,6 +142,15 @@ router.post('/api/ai/icp', async (req, res) => {
   try { res.json({ icps: await ai.suggestICP({ settings: D.getSettings(req.user.id) }) }); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
+// AI: show what the server is actually configured with + which models the key can access
+router.get('/api/ai/diagnose', async (req, res) => {
+  const ai = require('./ai');
+  if (!ai.configured()) return res.status(400).json({ error: 'AI is not enabled on this server yet.' });
+  const out = ai.info();
+  try { const models = await ai.listModels(); out.models = models.sort(); out.model_ok = models.includes(out.model); }
+  catch (e) { out.error = e.message; }
+  res.json(out);
+});
 router.post('/api/verify/resend', async (req, res) => {
   if (!M.configured()) return res.status(400).json({ error: 'Email verification is not enabled yet.' });
   if (req.user.email_verified) return res.json({ ok: true, already: true });

@@ -68,4 +68,19 @@ async function suggestICP({ settings }) {
   })).filter(i => i.label);
 }
 
-module.exports = { configured, complete, personalizeLine, suggestICP };
+const info = () => ({ configured: configured(), base: BASE(), model: MODEL() });
+
+// List the model IDs this key can actually use (for the Settings "Test AI" check)
+async function listModels() {
+  if (!configured()) throw new Error('AI is not configured.');
+  const res = await fetch(`${BASE()}/models`, { headers: { Authorization: `Bearer ${KEY()}` } });
+  if (!res.ok) {
+    let d = ''; try { const t = await res.text(); try { d = JSON.parse(t).error?.message || ''; } catch { d = t.slice(0, 160); } } catch {}
+    if (res.status === 404) d = d || 'Not found — check AI_BASE_URL ends in the API path, e.g. …/openai/v1.';
+    throw new Error(`Couldn't list models (${res.status})${d ? ': ' + d : ''}`);
+  }
+  const data = await res.json();
+  return (data.data || data.models || []).map(m => m.id || m).filter(Boolean);
+}
+
+module.exports = { configured, complete, personalizeLine, suggestICP, info, listModels };

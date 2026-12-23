@@ -32,6 +32,15 @@ export default function SettingsPage() {
     try { await persist(); await api('/api/settings/test', { method: 'POST', body: '{}' }); setTestMsg({ text: 'Connected ✓ your email is ready', cls: 'ok' }); }
     catch (err) { setTestMsg({ text: 'Failed: ' + err.message, cls: 'err' }); }
   }
+  async function testAi() {
+    try {
+      const d = await api('/api/ai/diagnose');
+      if (d.error) { toast.error(`AI error: ${d.error}`); return; }
+      if (d.model_ok) { toast.success(`AI ready ✓ using ${d.model}`); return; }
+      const sample = (d.models || []).slice(0, 8).join(', ');
+      toast.error(`Model "${d.model}" isn't available to your key. Set AI_MODEL to one of: ${sample}${d.models && d.models.length > 8 ? '…' : ''}`, 12000);
+    } catch (e) { toast.error(e.message); }
+  }
   async function testImap() {
     setImapMsg({ text: 'Saving & testing…', cls: '' });
     try { await persist(); await api('/api/settings/test-imap', { method: 'POST', body: '{}' }); setImapMsg({ text: 'Connected ✓ reply detection is ready', cls: 'ok' }); }
@@ -125,6 +134,7 @@ export default function SettingsPage() {
               </label>
               <label className="field">Extra guidance for the AI (optional)</label>
               <input value={s.ai_instructions || ''} onChange={set('ai_instructions')} placeholder="e.g. keep it very casual; mention we're local to Bayelsa" style={{ width: '100%' }} />
+              <p style={{ marginTop: 12 }}><button type="button" className="btn btn-ghost btn-sm" onClick={testAi}>Test AI connection</button> <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>Checks your key and shows which models it can use.</span></p>
             </div>
           )}
 
