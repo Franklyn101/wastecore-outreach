@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import TopBar from '../../components/TopBar';
 import { api } from '../../lib/api';
+import { toast } from '../../lib/toast';
 
 const Ph = ({ children }) => <span style={{ background: 'var(--ink-3)', border: '1px solid var(--line)', borderRadius: 6, padding: '1px 6px', fontFamily: 'ui-monospace,monospace', fontSize: 12 }}>{children}</span>;
 
@@ -43,8 +44,8 @@ export default function SettingsPage() {
   async function delAccount() {
     if (!confirm('Delete your account and all your leads and data permanently? This cannot be undone.')) return;
     if (!confirm('Last chance — really delete everything?')) return;
-    try { await api('/api/me', { method: 'DELETE' }); alert('Your account has been deleted.'); window.location.href = '/signup'; }
-    catch (e) { alert('Could not delete: ' + e.message); }
+    try { await api('/api/me', { method: 'DELETE' }); toast.success('Your account has been deleted.'); window.location.href = '/signup'; }
+    catch (e) { toast.error('Could not delete: ' + e.message); }
   }
 
   return (

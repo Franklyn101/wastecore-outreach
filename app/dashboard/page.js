@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import TopBar from '../../components/TopBar';
 import { api, when } from '../../lib/api';
+import { toast } from '../../lib/toast';
 
 const STATUSES = ['new', 'contacted', 'replied', 'interested', 'customer', 'not_interested'];
 const SRC = { osm: 'OpenStreetMap', google: 'Google', csv: 'CSV import' };
@@ -103,8 +104,8 @@ export default function Dashboard() {
     })();
     // returning from Paystack
     const u = new URLSearchParams(window.location.search).get('upgraded');
-    if (u === '1') { setTimeout(() => alert('Payment received — you are now on Pro. Thank you!'), 300); window.history.replaceState({}, '', '/dashboard'); }
-    else if (u === '0') { setTimeout(() => alert('Payment was not completed. If you were charged, it will apply shortly.'), 300); window.history.replaceState({}, '', '/dashboard'); }
+    if (u === '1') { setTimeout(() => toast.success('Payment received — you are now on Pro. Thank you!'), 300); window.history.replaceState({}, '', '/dashboard'); }
+    else if (u === '0') { setTimeout(() => toast.error('Payment was not completed. If you were charged, it will apply shortly.'), 300); window.history.replaceState({}, '', '/dashboard'); }
   }, [loadMe, loadHealth, loadCats, loadSources, loadLocations, loadHistory, loadStats]);
 
   // reload table when filters/active change
@@ -150,10 +151,10 @@ export default function Dashboard() {
   }
   async function job(name, body) {
     try { await api('/api/jobs/' + name, { method: 'POST', body: JSON.stringify(body) }); poll(); }
-    catch (e) { alert(e.message); }
+    catch (e) { toast.error(e.message); }
   }
   function send() {
-    if (live && me && !me.emailReady) { alert('Add your email details under Settings before sending.'); window.location.href = '/settings'; return; }
+    if (live && me && !me.emailReady) { toast.error('Add your email details under Settings before sending.'); window.location.href = '/settings'; return; }
     if (live && !confirm('Send real emails now?')) return;
     const [st = '', ci = ''] = (sarea || '').split('|');
     if (live && !st && !confirm('This will email businesses in ALL areas. Continue?')) return;
@@ -163,25 +164,25 @@ export default function Dashboard() {
   async function saveContact(id, field, value, el) {
     const v = (value || '').trim(); if (!v) return;
     try { await api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify({ [field]: v }) }); load(); loadStats(); }
-    catch (e) { if (el) el.style.borderColor = 'var(--red)'; alert(e.message); }
+    catch (e) { if (el) el.style.borderColor = 'var(--red)'; toast.error(e.message); }
   }
   async function importCsv(file) {
     if (!file) return;
     try {
       const r = await api('/api/import?' + new URLSearchParams({ state: fstate, city: fcity || '', file: file.name }),
         { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await file.text() });
-      alert(`Imported ${r.rows} rows, ${r.inserted} new businesses. Rows without a state were put in ${fstate}${fcity ? ', ' + fcity : ''}.`);
+      toast.success(`Imported ${r.rows} rows, ${r.inserted} new businesses. Rows without a state were put in ${fstate}${fcity ? ', ' + fcity : ''}.`);
       loadLocations(); loadStats(); loadHistory().then(() => openSearch(r.search_id));
-    } catch (e) { alert('Import failed: ' + e.message); }
+    } catch (e) { toast.error('Import failed: ' + e.message); }
   }
   async function upgrade() {
     try { const d = await api('/api/pay/init', { method: 'POST', body: '{}' }); if (d.url) window.location.href = d.url; }
-    catch (e) { alert(/not set up/i.test(e.message) ? e.message : 'Could not start checkout: ' + e.message); }
+    catch (e) { toast.error(/not set up/i.test(e.message) ? e.message : 'Could not start checkout: ' + e.message); }
   }
   async function suggestICP() {
     setIcpBusy(true);
     try { const d = await api('/api/ai/icp', { method: 'POST', body: '{}' }); setIcps(d.icps || []); }
-    catch (e) { alert(e.message); }
+    catch (e) { toast.error(e.message); }
     setIcpBusy(false);
   }
   function applyIcp(i) {
@@ -189,8 +190,8 @@ export default function Dashboard() {
     setSelCats(new Set(i.categories || []));
   }
   async function resendVerify() {
-    try { const d = await api('/api/verify/resend', { method: 'POST', body: '{}' }); alert(d.already ? 'Your email is already confirmed.' : 'Confirmation email sent — check your inbox.'); }
-    catch (e) { alert(e.message); }
+    try { const d = await api('/api/verify/resend', { method: 'POST', body: '{}' }); toast.success(d.already ? 'Your email is already confirmed.' : 'Confirmation email sent — check your inbox.'); }
+    catch (e) { toast.error(e.message); }
   }
   const onQ = (v) => { setQ(v); clearTimeout(qTimer.current); qTimer.current = setTimeout(load, 300); };
 

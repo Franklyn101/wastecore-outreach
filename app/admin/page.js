@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import TopBar from '../../components/TopBar';
 import { api, when } from '../../lib/api';
+import { toast } from '../../lib/toast';
 
 const Pill = ({ kind, children }) => (
   <span className="tag" style={kind === 'pro' ? { background: 'rgba(255,201,60,.18)', color: 'var(--yellow)', borderColor: 'rgba(255,201,60,.4)' }
@@ -50,18 +51,18 @@ export default function AdminPage() {
   }, []);
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  const openUser = async (id) => { setSel({ loading: true }); try { setSel(await api('/api/admin/users/' + id)); } catch (e) { alert(e.message); setSel(null); } };
-  const act = async (fn) => { setBusy(true); try { await fn(); } catch (e) { alert(e.message); } setBusy(false); };
+  const openUser = async (id) => { setSel({ loading: true }); try { setSel(await api('/api/admin/users/' + id)); } catch (e) { toast.error(e.message); setSel(null); } };
+  const act = async (fn) => { setBusy(true); try { await fn(); } catch (e) { toast.error(e.message); } setBusy(false); };
   const refreshUser = async (id) => { await loadAll(); try { setSel(await api('/api/admin/users/' + id)); } catch {} };
 
   const doSuspend = (u) => act(async () => { await api(`/api/admin/users/${u.id}/suspend`, { method: 'POST', body: JSON.stringify({ suspended: !u.suspended }) }); refreshUser(u.id); });
   const doPlan = (u, plan) => act(async () => { await api(`/api/admin/users/${u.id}/plan`, { method: 'POST', body: JSON.stringify({ plan }) }); refreshUser(u.id); });
   const doGrant = (u) => act(async () => { await api(`/api/admin/users/${u.id}/plan`, { method: 'POST', body: JSON.stringify({ days: 30 }) }); refreshUser(u.id); });
   const doProUntil = (u, date) => act(async () => { await api(`/api/admin/users/${u.id}/pro-until`, { method: 'POST', body: JSON.stringify({ date }) }); refreshUser(u.id); });
-  const doResend = (u) => act(async () => { const d = await api(`/api/admin/users/${u.id}/resend-verify`, { method: 'POST', body: '{}' }); alert(d.already ? 'Already verified.' : 'Verification email sent.'); });
+  const doResend = (u) => act(async () => { const d = await api(`/api/admin/users/${u.id}/resend-verify`, { method: 'POST', body: '{}' }); toast.success(d.already ? 'Already verified.' : 'Verification email sent.'); });
   const doReset = (u) => act(async () => {
     const pw = prompt(`New password for ${u.email} (min 8 chars):`); if (!pw) return;
-    await api(`/api/admin/users/${u.id}/password`, { method: 'POST', body: JSON.stringify({ password: pw }) }); alert('Password updated.');
+    await api(`/api/admin/users/${u.id}/password`, { method: 'POST', body: JSON.stringify({ password: pw }) }); toast.success('Password updated.');
   });
   const doDelete = (u) => act(async () => {
     if (!confirm(`Delete ${u.email} and ALL their data? This cannot be undone.`)) return;

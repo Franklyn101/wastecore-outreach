@@ -21,7 +21,12 @@ async function complete(system, user, { json = false, maxTokens = 500 } = {}) {
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     }),
   });
-  if (!res.ok) throw new Error(`AI request failed (${res.status})`);
+  if (!res.ok) {
+    let detail = '';
+    try { const t = await res.text(); try { const j = JSON.parse(t); detail = j.error?.message || j.message || ''; } catch { detail = t.slice(0, 160); } } catch {}
+    if (res.status === 404) detail = detail || 'Not found — check AI_BASE_URL ends in the API path (e.g. .../openai/v1) and that AI_MODEL is a valid model id.';
+    throw new Error(`AI request failed (${res.status})${detail ? ': ' + detail : ''}`);
+  }
   const data = await res.json();
   return data.choices?.[0]?.message?.content?.trim() || '';
 }

@@ -1,4 +1,5 @@
 import './globals.css';
+import Toaster from '../components/Toaster';
 
 export const metadata = {
   title: 'NudgeLab — find businesses and email them from your own inbox',
@@ -16,7 +17,7 @@ export default function RootLayout({ children }) {
           rel="stylesheet"
         />
       </head>
-      <body>{children}</body>
+      <body>{children}<Toaster /></body>
     </html>
   );
 }

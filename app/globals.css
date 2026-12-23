@@ -120,5 +120,15 @@ details.hist>summary{padding:12px 16px;cursor:pointer;font-weight:600;color:var(
 .auth .alt a{color:var(--yellow);text-decoration:none}
 .auth .msg{font-size:14px;margin-top:12px;min-height:18px}
 
+/* toasts */
+.toasts{position:fixed;right:16px;bottom:16px;z-index:200;display:flex;flex-direction:column;gap:10px;max-width:min(92vw,380px)}
+.toast{display:flex;gap:12px;align-items:flex-start;background:var(--ink-2);border:1px solid var(--line-2);border-left:3px solid var(--silver);border-radius:10px;padding:12px 14px;color:var(--white);box-shadow:0 14px 34px -14px rgba(0,0,0,.7);animation:toastin .18s ease;font-size:14px}
+.toast.error{border-left-color:var(--red)}
+.toast.success{border-left-color:var(--ok)}
+.toast span{flex:1;line-height:1.4}
+.toast button{background:none;border:0;color:var(--dim);font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
+.toast button:hover{color:var(--white)}
+@keyframes toastin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
 :focus-visible{outline:2.5px solid var(--yellow);outline-offset:2px;border-radius:4px}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}.btn-primary:hover{transform:none}}
