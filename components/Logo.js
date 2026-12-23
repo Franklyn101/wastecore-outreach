@@ -15,13 +15,13 @@ export default function Logo({ size = 28, dark = true }) {
         <linearGradient id={yid} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ffd861" /><stop offset="1" stopColor="#e3ab1f" /></linearGradient>
         <linearGradient id={rid} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={ring[0]} /><stop offset="1" stopColor={ring[1]} /></linearGradient>
       </defs>
-      <circle cx="50" cy="50" r="40" fill="none" stroke={`url(#${rid})`} strokeWidth="6.5" />
-      <path d="M22 72 C42 62 62 62 81 50 C65 68 42 76 22 72 Z" fill={`url(#${yid})`} />
-      <path d="M27 70 C44 64 62 62 76 52" fill="none" stroke="#2b2d31" strokeWidth="2" opacity=".30" strokeLinecap="round" />
+      <circle cx="50" cy="50" r="40" fill="none" stroke={`url(#${rid})`} strokeWidth="7" />
+      <path d="M18 76 C42 66 64 66 84 53 C66 74 42 82 18 76 Z" fill={`url(#${yid})`} />
+      <path d="M24 74 C44 67 64 65 80 55" fill="none" stroke="#2b2d31" strokeWidth="2.2" opacity=".30" strokeLinecap="round" />
       {/* N */}
-      <path d="M27 64 L27 34 L35 34 L44 51 L44 34 L49 34 L49 64 L41 64 L32 47 L32 64 Z" fill={letter} />
+      <path d="M22 70 L22 30 L32 30 L43 53 L43 30 L49 30 L49 70 L39 70 L28 47 L28 70 Z" fill={letter} />
       {/* L */}
-      <path d="M54 34 L62 34 L62 57 L72 57 L72 64 L54 64 Z" fill={letter} />
+      <path d="M55 30 L64 30 L64 61 L78 61 L78 70 L55 70 Z" fill={letter} />
     </svg>
   );
 }

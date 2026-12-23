@@ -49,9 +49,12 @@ export default function AuthForm({ mode }) {
   return (
     <div className="auth">
       <form className="box" onSubmit={submit}>
-        <a className="brand" href="/" style={{ marginBottom: 18 }}><Logo size={28} />NudgeLab</a>
-        <h1>{c.title}</h1>
-        <p className="sub">{c.sub}</p>
+        <a href="/" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7, textDecoration: 'none', marginBottom: 20 }}>
+          <Logo size={56} />
+          <span className="brand" style={{ fontSize: 22 }}>NudgeLab</span>
+        </a>
+        <h1 style={{ textAlign: 'center' }}>{c.title}</h1>
+        <p className="sub" style={{ textAlign: 'center' }}>{c.sub}</p>
 
         {mode === 'signup' && (
           <>
