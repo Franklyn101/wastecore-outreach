@@ -40,6 +40,7 @@ async function personalizeLine({ business, settings }) {
     + (business.category ? `\nType: ${business.category}` : '')
     + (business.city || business.state ? `\nLocation: ${[business.city, business.state].filter(Boolean).join(', ')}` : '')
     + `\nWhat I offer: ${settings.offer || 'a service that could help them'}`
+    + (settings.site_summary ? `\nAbout my business (from my website): ${settings.site_summary}` : '')
     + (settings.ai_instructions ? `\nExtra guidance: ${settings.ai_instructions}` : '');
   const line = await complete(sys, user, { maxTokens: 80 });
   return line.replace(/^["']|["']$/g, '').replace(/\s+/g, ' ').trim();
@@ -53,6 +54,7 @@ async function suggestICP({ settings }) {
     + '"categories" is an array from: hotel, restaurant, event_centre, government, school, health, office, retail, small_business, religious, estate. '
     + '3 to 5 items, best fit first. No prose outside the JSON.';
   const user = `What I offer: ${settings.offer || '(not specified)'}`
+    + (settings.site_summary ? `\nAbout my business (from my website): ${settings.site_summary}` : '')
     + (settings.website ? `\nWebsite: ${settings.website}` : '')
     + (settings.sender_name ? `\nBusiness: ${settings.sender_name}` : '')
     + '\n\nReturn ONLY the JSON object, no markdown fences and no other text.';
@@ -81,6 +83,36 @@ function extractJson(s) {
   return null;
 }
 
+// Fetch a website and return its readable text (tags stripped), for "learn my niche".
+async function fetchSiteText(url) {
+  url = String(url || '').trim();
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  let host = '';
+  try { host = new URL(url).hostname; } catch { throw new Error('That does not look like a valid website address.'); }
+  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1)/i.test(host)) throw new Error('That address is not allowed.');
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), 12000);
+  let res;
+  try { res = await fetch(url, { signal: ctrl.signal, redirect: 'follow', headers: { 'User-Agent': 'NudgeLabBot/1.0 (+website summary)' } }); }
+  catch { throw new Error("Couldn't reach that website — check the address."); }
+  finally { clearTimeout(to); }
+  if (!res.ok) throw new Error(`Couldn't read that website (${res.status}).`);
+  const html = await res.text();
+  const text = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim();
+  return text.slice(0, 6000);
+}
+
+// Read the user's website and write a short niche profile for personalization/ICP.
+async function learnSite(url) {
+  const text = await fetchSiteText(url);
+  if (text.length < 40) throw new Error('That page had almost no readable text to learn from.');
+  const sys = 'Summarize a business from its website text, for use in cold-email personalization. '
+    + 'In 2-3 plain sentences: what they sell, who their ideal customers are, and their tone of voice. No preamble.';
+  return (await complete(sys, text, { maxTokens: 220 })).trim();
+}
+
 const info = () => ({ configured: configured(), base: BASE(), model: MODEL() });
 
 // List the model IDs this key can actually use (for the Settings "Test AI" check)
@@ -96,4 +128,4 @@ async function listModels() {
   return (data.data || data.models || []).map(m => m.id || m).filter(Boolean);
 }
 
-module.exports = { configured, complete, personalizeLine, suggestICP, info, listModels };
+module.exports = { configured, complete, personalizeLine, suggestICP, learnSite, info, listModels };

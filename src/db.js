@@ -335,7 +335,7 @@ function getSettings(userId) {
 const SETTINGS_FIELDS = ['sender_name', 'reply_to', 'contact', 'website', 'offer', 'booking_url',
   'smtp_host', 'smtp_port', 'smtp_user', 'smtp_pass', 'email_from',
   'imap_host', 'imap_port', 'imap_user', 'imap_pass',
-  'ai_personalize', 'ai_instructions',
+  'ai_personalize', 'ai_instructions', 'site_summary',
   'subject_tpl', 'body_tpl', 'follow_subject_tpl', 'follow_body_tpl'];
 const SETTINGS_SECRETS = ['smtp_pass', 'imap_pass'];
 function saveSettings(userId, s) {
@@ -639,7 +639,7 @@ function migrateLegacy() {
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('accounts_migrated', datetime('now'))").run();
 }
 ensureCols('users', [['pro_until', 'TEXT'], ['email_verified', 'INTEGER DEFAULT 0'], ['verified_at', 'TEXT'], ['suspended', 'INTEGER DEFAULT 0']]); // older accounts DB may predate these
-ensureCols('user_settings', [['booking_url', 'TEXT'], ['imap_host', 'TEXT'], ['imap_port', 'INTEGER DEFAULT 993'], ['imap_user', 'TEXT'], ['imap_pass', 'TEXT'], ['ai_personalize', 'INTEGER DEFAULT 0'], ['ai_instructions', 'TEXT']]);
+ensureCols('user_settings', [['booking_url', 'TEXT'], ['imap_host', 'TEXT'], ['imap_port', 'INTEGER DEFAULT 993'], ['imap_user', 'TEXT'], ['imap_pass', 'TEXT'], ['ai_personalize', 'INTEGER DEFAULT 0'], ['ai_instructions', 'TEXT'], ['site_summary', 'TEXT']]);
 ensureCols('businesses', [['replied_at', 'TEXT']]);
 db.exec(`CREATE TABLE IF NOT EXISTS admin_actions (
   id INTEGER PRIMARY KEY, admin_id INTEGER, admin_email TEXT, action TEXT,

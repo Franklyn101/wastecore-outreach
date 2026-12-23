@@ -13,6 +13,7 @@ export default function SettingsPage() {
   const [imapMsg, setImapMsg] = useState({ text: '', cls: '' });
   const [preview, setPreview] = useState(null);
   const [aiEnabled, setAiEnabled] = useState(false);
+  const [learnBusy, setLearnBusy] = useState(false);
 
   useEffect(() => { api('/api/settings').then(setS).catch(() => {}); }, []);
   useEffect(() => { api('/api/me').then(d => setAiEnabled(!!d.ai_enabled)).catch(() => {}); }, []);
@@ -31,6 +32,13 @@ export default function SettingsPage() {
     setTestMsg({ text: 'Saving & testing…', cls: '' });
     try { await persist(); await api('/api/settings/test', { method: 'POST', body: '{}' }); setTestMsg({ text: 'Connected ✓ your email is ready', cls: 'ok' }); }
     catch (err) { setTestMsg({ text: 'Failed: ' + err.message, cls: 'err' }); }
+  }
+  async function learnSite() {
+    if (!s.website) { toast.error('Add your website address first.'); return; }
+    setLearnBusy(true);
+    try { await persist(); const d = await api('/api/ai/learn-site', { method: 'POST', body: '{}' }); setS((x) => ({ ...x, site_summary: d.summary })); toast.success('Learned your niche from your website.'); }
+    catch (e) { toast.error(e.message); }
+    setLearnBusy(false);
   }
   async function testAi() {
     try {
@@ -70,6 +78,13 @@ export default function SettingsPage() {
               <div style={{ flex: 1 }}><label className="field">Contact (phone / WhatsApp)</label>{field('contact', { placeholder: 'e.g. 0803 123 4567' })}</div>
             </div>
             <label className="field">Website (optional)</label>{field('website', { placeholder: 'e.g. wastecore.com.ng' })}
+            {aiEnabled && (
+              <>
+                <p style={{ marginTop: 8 }}><button type="button" className="btn btn-ghost btn-sm" disabled={learnBusy} onClick={learnSite}>✨ {learnBusy ? 'Reading your site…' : 'Learn my niche from my website'}</button> <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>Reads your site so AI emails and target suggestions fit what you do.</span></p>
+                <label className="field">What your business does <span className="muted" style={{ fontWeight: 400 }}>(used by AI — auto-filled from your site, editable)</span></label>
+                <textarea value={s.site_summary || ''} onChange={set('site_summary')} placeholder="Click “Learn my niche” above, or write a short description of what you sell and who you sell to." style={{ width: '100%', minHeight: 72, resize: 'vertical' }} />
+              </>
+            )}
             <label className="field">One line about what you offer</label>{field('offer', { placeholder: 'e.g. We provide scheduled waste collection for businesses in your area.' })}
             <label className="field">Booking link (optional)</label>{field('booking_url', { placeholder: 'e.g. https://cal.com/you/15min' })}
             <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>If set, your emails get a &quot;Book a quick call&quot; button, and you can use the <Ph>{'{{booking}}'}</Ph> placeholder in your message.</div>

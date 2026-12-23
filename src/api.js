@@ -142,6 +142,18 @@ router.post('/api/ai/icp', async (req, res) => {
   try { res.json({ icps: await ai.suggestICP({ settings: D.getSettings(req.user.id) }) }); }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
+// AI: read the user's website and save a short niche profile used for tailoring
+router.post('/api/ai/learn-site', async (req, res) => {
+  const ai = require('./ai');
+  if (!ai.configured()) return res.status(400).json({ error: 'AI is not enabled on this server yet.' });
+  const url = String(req.body?.url || D.getSettings(req.user.id).website || '').trim();
+  if (!url) return res.status(400).json({ error: 'Add your website address first.' });
+  try {
+    const summary = await ai.learnSite(url);
+    D.saveSettings(req.user.id, { website: url, site_summary: summary });
+    res.json({ summary });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 // AI: show what the server is actually configured with + which models the key can access
 router.get('/api/ai/diagnose', async (req, res) => {
   const ai = require('./ai');
