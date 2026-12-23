@@ -15,6 +15,7 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "googleapis": "^191.0.0",
+    "imapflow": "^2.15.1",
     "next": "^15.1.6",
     "nodemailer": "^10.6.4",
     "react": "^19.0.0",

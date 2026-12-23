@@ -303,6 +303,11 @@ export default function Dashboard() {
               <button className="btn btn-primary btn-sm" onClick={send}>Run</button>
             </div>
             <small className="muted">Unticked = preview only. Only businesses with an email are contacted. Edit your message under <a href="/settings" style={{ color: 'var(--yellow)' }}>Settings</a>.</small>
+            <h3 className="mt">3 · Check for replies</h3>
+            <div className="row">
+              <button className="btn btn-ghost btn-sm" onClick={() => (me?.imapReady ? job('replies', {}) : (window.location.href = '/settings'))}>↩ Check replies now</button>
+              <small className="muted">{me?.imapReady ? 'Scans your inbox and marks leads who replied — follow-ups to them stop automatically.' : 'Add your inbox (IMAP) under Settings to auto-detect replies.'}</small>
+            </div>
           </div>
 
           <div className="panel">

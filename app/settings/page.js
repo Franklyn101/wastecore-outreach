@@ -9,6 +9,7 @@ export default function SettingsPage() {
   const [s, setS] = useState({});
   const [saveMsg, setSaveMsg] = useState({ text: '', cls: '' });
   const [testMsg, setTestMsg] = useState({ text: '', cls: '' });
+  const [imapMsg, setImapMsg] = useState({ text: '', cls: '' });
   const [preview, setPreview] = useState(null);
 
   useEffect(() => { api('/api/settings').then(setS).catch(() => {}); }, []);
@@ -27,6 +28,11 @@ export default function SettingsPage() {
     setTestMsg({ text: 'Saving & testing…', cls: '' });
     try { await persist(); await api('/api/settings/test', { method: 'POST', body: '{}' }); setTestMsg({ text: 'Connected ✓ your email is ready', cls: 'ok' }); }
     catch (err) { setTestMsg({ text: 'Failed: ' + err.message, cls: 'err' }); }
+  }
+  async function testImap() {
+    setImapMsg({ text: 'Saving & testing…', cls: '' });
+    try { await persist(); await api('/api/settings/test-imap', { method: 'POST', body: '{}' }); setImapMsg({ text: 'Connected ✓ reply detection is ready', cls: 'ok' }); }
+    catch (err) { setImapMsg({ text: 'Failed: ' + err.message, cls: 'err' }); }
   }
   async function loadPreview() {
     try { await persist(); const p = await api('/api/settings/preview'); setPreview(p); }
@@ -53,6 +59,8 @@ export default function SettingsPage() {
             </div>
             <label className="field">Website (optional)</label>{field('website', { placeholder: 'e.g. wastecore.com.ng' })}
             <label className="field">One line about what you offer</label>{field('offer', { placeholder: 'e.g. We provide scheduled waste collection for businesses in your area.' })}
+            <label className="field">Booking link (optional)</label>{field('booking_url', { placeholder: 'e.g. https://cal.com/you/15min' })}
+            <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>If set, your emails get a &quot;Book a quick call&quot; button, and you can use the <Ph>{'{{booking}}'}</Ph> placeholder in your message.</div>
           </div>
 
           <div className="panel" style={{ marginBottom: 18 }}>
@@ -72,6 +80,20 @@ export default function SettingsPage() {
             </div>
             <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Send cold email from a subdomain or a dedicated address, not your main inbox, and set up SPF/DKIM so it doesn&apos;t go to spam.</div>
             <p style={{ marginTop: 12 }}><button type="button" className="btn btn-ghost btn-sm" onClick={testSmtp}>Test connection</button> <span className={testMsg.cls} style={{ fontWeight: 600, marginLeft: 8 }}>{testMsg.text}</span></p>
+          </div>
+
+          <div className="panel" style={{ marginBottom: 18 }}>
+            <h2 style={{ fontSize: 16 }}>Reply detection (IMAP inbox) <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>— optional</span></h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Connect the inbox your cold emails are sent from. NudgeLab checks it for replies and automatically marks those leads as <b>replied</b> and stops following up. Same account as your SMTP, but the IMAP (incoming) server — e.g. imap.gmail.com, imap-mail.outlook.com, imap.zoho.com.</p>
+            <div className="row" style={{ gap: 12 }}>
+              <div style={{ flex: 1 }}><label className="field">IMAP host</label>{field('imap_host', { placeholder: 'imap.gmail.com' })}</div>
+              <div style={{ maxWidth: 120 }}><label className="field">Port</label>{field('imap_port', { type: 'number', placeholder: '993' })}</div>
+            </div>
+            <div className="row" style={{ gap: 12 }}>
+              <div style={{ flex: 1 }}><label className="field">IMAP username</label>{field('imap_user', { autoComplete: 'off', placeholder: 'usually your email address' })}</div>
+              <div style={{ flex: 1 }}><label className="field">IMAP password / app password</label>{field('imap_pass', { type: 'password', autoComplete: 'new-password', placeholder: '••••••••' })}</div>
+            </div>
+            <p style={{ marginTop: 12 }}><button type="button" className="btn btn-ghost btn-sm" onClick={testImap}>Test connection</button> <span className={imapMsg.cls} style={{ fontWeight: 600, marginLeft: 8 }}>{imapMsg.text}</span></p>
           </div>
 
           <div className="panel" style={{ marginBottom: 18 }}>

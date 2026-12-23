@@ -134,7 +134,7 @@ router.use((req, res, next) => {
   next();
 });
 
-router.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id), verify_required: verifyRequired(req.user), system_mail: M.configured() }));
+router.get('/api/me', (req, res) => res.json({ user: req.user, quota: D.quota(req.user.id), emailReady: D.emailReady(req.user.id), imapReady: D.imapReady(req.user.id), verify_required: verifyRequired(req.user), system_mail: M.configured() }));
 router.post('/api/verify/resend', async (req, res) => {
   if (!M.configured()) return res.status(400).json({ error: 'Email verification is not enabled yet.' });
   if (req.user.email_verified) return res.json({ ok: true, already: true });
@@ -147,11 +147,12 @@ router.get('/api/stats', (req, res) => res.json(D.stats(req.user.id)));
 // ---------------- Settings ----------------
 router.get('/api/settings', (req, res) => {
   const s = D.getSettings(req.user.id);
-  res.json({ ...s, smtp_pass: s.smtp_pass ? '********' : '', has_pass: !!s.smtp_pass });
+  res.json({ ...s, smtp_pass: s.smtp_pass ? '********' : '', has_pass: !!s.smtp_pass, imap_pass: s.imap_pass ? '********' : '', has_imap_pass: !!s.imap_pass });
 });
 router.post('/api/settings', (req, res) => {
   const b = { ...req.body };
   if (b.smtp_pass === '********') delete b.smtp_pass;
+  if (b.imap_pass === '********') delete b.imap_pass;
   if (b.email_from && !/^[^@\s]+@[^@\s]+\.[^@\s]+$|<[^@\s]+@[^@\s]+>/.test(b.email_from))
     return res.status(400).json({ error: 'Email "from" should be an address like you@yourdomain.com' });
   D.saveSettings(req.user.id, b);
@@ -160,6 +161,14 @@ router.post('/api/settings', (req, res) => {
 router.post('/api/settings/test', async (req, res) => {
   try { await require('./senders').verifySmtp(D.getSmtpConfig(req.user.id)); res.json({ ok: true }); }
   catch (e) { res.status(400).json({ error: e.message }); }
+});
+router.post('/api/settings/test-imap', async (req, res) => {
+  const s = D.getImapConfig(req.user.id);
+  if (!(s.imap_host && s.imap_user && s.imap_pass)) return res.status(400).json({ error: 'Fill in your inbox (IMAP) host, username and password first.' });
+  const { ImapFlow } = require('imapflow');
+  const c = new ImapFlow({ host: s.imap_host, port: Number(s.imap_port) || 993, secure: true, auth: { user: s.imap_user, pass: s.imap_pass }, logger: false, emitLogs: false });
+  try { await c.connect(); await c.logout(); res.json({ ok: true }); }
+  catch (e) { try { await c.logout(); } catch {} res.status(400).json({ error: e.message }); }
 });
 router.get('/api/settings/preview', (req, res) => {
   const s = D.getSettings(req.user.id);
@@ -416,6 +425,7 @@ router.post('/api/jobs/:name', (req, res) => {
       categories: b.only?.length ? b.only : undefined, state: b.state || undefined, city: b.city || undefined,
       dryRun: b.live !== true, log,
     }),
+    replies: log => require('./replies').checkReplies({ userId, days: Number(b.days) || 30, log }),
   };
   if (!fns[name]) return res.status(404).json({ error: 'unknown job' });
   if (!startJob(name, userId, fns[name])) {

@@ -13,6 +13,7 @@ function vars(business, settings) {
     contact: settings.contact || '',
     website: settings.website || '',
     offer: settings.offer || '',
+    booking: settings.booking_url || '',
   };
 }
 
@@ -28,8 +29,10 @@ function email(business, settings, { step = 1, unsubUrl, clickUrl, pixelUrl }) {
   const clean = fill(bodyTpl, v).replace(/\n{3,}/g, '\n\n').trim();
 
   const text = clean + `\n\n—\nDon't want to hear from us? Unsubscribe: ${unsubUrl}`;
-  const cta = clickUrl && v.website
-    ? `<p><a href="${clickUrl}" style="display:inline-block;background:#1f7a3f;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Learn more</a></p>` : '';
+  const ctaUrl = v.booking ? v.booking : (clickUrl && v.website ? clickUrl : '');
+  const ctaLabel = v.booking ? 'Book a quick call' : 'Learn more';
+  const cta = ctaUrl
+    ? `<p><a href="${ctaUrl}" style="display:inline-block;background:#ffc93c;color:#2b2d31;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">${ctaLabel}</a></p>` : '';
   const pixel = pixelUrl ? `<img src="${pixelUrl}" width="1" height="1" alt="" style="display:block;width:1px;height:1px">` : '';
   const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222">'
     + escapeHtml(clean).replace(/\n/g, '<br>') + cta

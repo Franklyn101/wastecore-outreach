@@ -332,24 +332,24 @@ function signupAllowed(ip) { return !ip || ip === 'unknown' ? true : signupsFrom
 function getSettings(userId) {
   return db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) || { user_id: userId };
 }
+const SETTINGS_FIELDS = ['sender_name', 'reply_to', 'contact', 'website', 'offer', 'booking_url',
+  'smtp_host', 'smtp_port', 'smtp_user', 'smtp_pass', 'email_from',
+  'imap_host', 'imap_port', 'imap_user', 'imap_pass',
+  'subject_tpl', 'body_tpl', 'follow_subject_tpl', 'follow_body_tpl'];
+const SETTINGS_SECRETS = ['smtp_pass', 'imap_pass'];
 function saveSettings(userId, s) {
-  const fields = ['sender_name', 'reply_to', 'contact', 'website', 'offer', 'smtp_host', 'smtp_port',
-    'smtp_user', 'smtp_pass', 'email_from', 'subject_tpl', 'body_tpl', 'follow_subject_tpl', 'follow_body_tpl'];
   const cur = getSettings(userId);
   const merged = { ...cur };
-  for (const f of fields) if (f in s) merged[f] = s[f];
-  // Encrypt the SMTP password before storing (unless it's already an encrypted blob carried over)
-  if (merged.smtp_pass && !String(merged.smtp_pass).startsWith('enc:v1:')) merged.smtp_pass = encryptSecret(merged.smtp_pass);
-  db.prepare(`INSERT INTO user_settings (user_id, sender_name, reply_to, contact, website, offer, smtp_host, smtp_port,
-      smtp_user, smtp_pass, email_from, subject_tpl, body_tpl, follow_subject_tpl, follow_body_tpl, updated_at)
-    VALUES (@user_id, @sender_name, @reply_to, @contact, @website, @offer, @smtp_host, @smtp_port,
-      @smtp_user, @smtp_pass, @email_from, @subject_tpl, @body_tpl, @follow_subject_tpl, @follow_body_tpl, datetime('now'))
-    ON CONFLICT(user_id) DO UPDATE SET
-      sender_name=@sender_name, reply_to=@reply_to, contact=@contact, website=@website, offer=@offer,
-      smtp_host=@smtp_host, smtp_port=@smtp_port, smtp_user=@smtp_user, smtp_pass=@smtp_pass, email_from=@email_from,
-      subject_tpl=@subject_tpl, body_tpl=@body_tpl, follow_subject_tpl=@follow_subject_tpl, follow_body_tpl=@follow_body_tpl,
-      updated_at=datetime('now')`)
-    .run({ user_id: userId, ...Object.fromEntries(fields.map(f => [f, merged[f] ?? null])) });
+  for (const f of SETTINGS_FIELDS) if (f in s) merged[f] = s[f];
+  // Encrypt secrets before storing (unless already an encrypted blob carried over)
+  for (const pw of SETTINGS_SECRETS) if (merged[pw] && !String(merged[pw]).startsWith('enc:v1:')) merged[pw] = encryptSecret(merged[pw]);
+  const cols = SETTINGS_FIELDS.join(', ');
+  const vals = SETTINGS_FIELDS.map(f => '@' + f).join(', ');
+  const upd = SETTINGS_FIELDS.map(f => `${f}=@${f}`).join(', ');
+  db.prepare(`INSERT INTO user_settings (user_id, ${cols}, updated_at)
+      VALUES (@user_id, ${vals}, datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET ${upd}, updated_at=datetime('now')`)
+    .run({ user_id: userId, ...Object.fromEntries(SETTINGS_FIELDS.map(f => [f, merged[f] ?? null])) });
   return getSettings(userId);
 }
 // Does the user have enough set up to actually send email?
@@ -357,10 +357,24 @@ function emailReady(userId) {
   const s = getSettings(userId);
   return !!(s.smtp_host && s.smtp_user && s.smtp_pass && s.email_from);
 }
-// Settings with the SMTP password decrypted — only for actually sending/verifying, never sent to the browser
+// Does the user have IMAP (inbox) set up for reply detection?
+function imapReady(userId) {
+  const s = getSettings(userId);
+  return !!(s.imap_host && s.imap_user && s.imap_pass);
+}
+// Settings with the SMTP password decrypted — only for sending/verifying, never sent to the browser
 function getSmtpConfig(userId) {
   const s = getSettings(userId);
   return { ...s, smtp_pass: decryptSecret(s.smtp_pass) };
+}
+// Settings with the IMAP password decrypted — only for reply scanning
+function getImapConfig(userId) {
+  const s = getSettings(userId);
+  return { ...s, imap_pass: decryptSecret(s.imap_pass) };
+}
+// Mark a lead as having replied — stops follow-ups and surfaces it as "replied"
+function markReplied(userId, businessId) {
+  db.prepare("UPDATE businesses SET status='replied', replied_at=datetime('now') WHERE id=? AND user_id=? AND status!='customer'").run(businessId, userId);
 }
 
 // ---------------- Quotas (free tier) ----------------
@@ -624,6 +638,8 @@ function migrateLegacy() {
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('accounts_migrated', datetime('now'))").run();
 }
 ensureCols('users', [['pro_until', 'TEXT'], ['email_verified', 'INTEGER DEFAULT 0'], ['verified_at', 'TEXT'], ['suspended', 'INTEGER DEFAULT 0']]); // older accounts DB may predate these
+ensureCols('user_settings', [['booking_url', 'TEXT'], ['imap_host', 'TEXT'], ['imap_port', 'INTEGER DEFAULT 993'], ['imap_user', 'TEXT'], ['imap_pass', 'TEXT']]);
+ensureCols('businesses', [['replied_at', 'TEXT']]);
 db.exec(`CREATE TABLE IF NOT EXISTS admin_actions (
   id INTEGER PRIMARY KEY, admin_id INTEGER, admin_email TEXT, action TEXT,
   target_id INTEGER, detail TEXT, at TEXT DEFAULT (datetime('now')))`);
@@ -658,7 +674,7 @@ module.exports = {
   createUser, verifyLogin, getUser, userByEmail, setPlan, createSession, getSessionUser, destroySession, deleteUser,
   createEmailToken, consumeEmailToken, markVerified, setUserPassword,
   recordSignup, signupAllowed, grantPro, recordPayment, paymentByRef, completePayment,
-  getSettings, saveSettings, getSmtpConfig, emailReady, quota, FREE_LEADS, FREE_EMAILS,
+  getSettings, saveSettings, getSmtpConfig, getImapConfig, emailReady, imapReady, markReplied, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
   trackOpen, trackClick, trackProviderStatus, storageInfo,
   adminOverview, adminUsers, adminPayments, adminUserDetail, suspendUser, setProUntil,
