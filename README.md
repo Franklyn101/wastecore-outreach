@@ -65,7 +65,7 @@ Requires Node.js 18 or newer.
    On the command line, run `node cli.js discover --source osm` or `--source google`. Add `--only hotel,restaurant` to search some categories only.
 2. **Find emails.** Click **Find emails on websites**, or run `node cli.js enrich`. Most Yenagoa businesses have no website, so expect emails for roughly 10–25% of them. Phone numbers come from Google.
 3. **Add your own contacts.** Click **Import CSV** in the dashboard, or run `node cli.js import mylist.csv`. Start from `contacts-template.csv`, which has the columns `name,category,phone,email,website,address`. Phone numbers can be in any format (0803…, +234…). Contacts you collect by walking around town often beat any online source for small businesses.
-   - **Fill in missing contacts:** set the contact filter to **Missing contact**. Each business shows a **🔍 Find** link that searches Google for its number, and boxes to paste the phone or email into. It saves as soon as you leave the box.
+   - **Fill in missing contacts:** set the contact filter to **Missing contact**. Each business shows a **Find** link that searches Google for its number, and boxes to paste the phone or email into. It saves as soon as you leave the box.
    - **Quick add on your phone:** open `/add.html` on your phone, or tap **＋ Quick add** at the top of the dashboard. Add it to your home screen, and use it while walking past businesses. It remembers the last street, so a row of shops is fast to enter.
 4. **Preview.** Leave "Send for real" unticked and click **Run**. The tool shows exactly what each business would receive.
 5. **Send.** Tick **Send for real**. The tool sends slowly, with random gaps between messages, and stops at the daily limit set in `.env`. You can run it once a day.
@@ -123,9 +123,9 @@ The dashboard shows, for each channel, how many messages were sent, delivered, o
 
 | Channel | Delivered | Opened | Clicked |
 |---|---|---|---|
-| Email | — | ✅ hidden 1×1 image | ✅ "See our business plans" button |
-| WhatsApp | ✅ Meta receipts | ✅ "read" (blue ticks) | — |
-| SMS | ✅ Termii delivery report | ❌ SMS can't report opens | ✅ short tracked link |
+| Email | — | yes — hidden 1×1 image | yes — "See our business plans" button |
+| WhatsApp | yes — Meta receipts | yes — "read" (blue ticks) | — |
+| SMS | yes — Termii delivery report | no — SMS can't report opens | yes — short tracked link |
 
 **What you need to set up:**
 - The tool must be online at a public address, set as `PUBLIC_URL` (see "Running it online"). Opens and clicks hit that address, so on `localhost` nothing gets recorded.

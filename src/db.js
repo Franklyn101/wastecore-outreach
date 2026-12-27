@@ -184,7 +184,7 @@ function encKeys() {
   let mk = db.prepare("SELECT value FROM meta WHERE key='enc_key'").get()?.value;
   if (!mk) { mk = crypto.randomBytes(32).toString('hex'); db.prepare("INSERT OR IGNORE INTO meta (key,value) VALUES ('enc_key',?)").run(mk); }
   keys.push(crypto.createHash('sha256').update(mk).digest());
-  if (!process.env.SECRET_KEY) console.warn('⚠ SECRET_KEY not set — SMTP passwords are encrypted with a key stored in the database. Set SECRET_KEY in the environment for real protection.');
+  if (!process.env.SECRET_KEY) console.warn('Warning: SECRET_KEY not set — SMTP passwords are encrypted with a key stored in the database. Set SECRET_KEY in the environment for real protection.');
   return keys;
 }
 const KEYS = encKeys();

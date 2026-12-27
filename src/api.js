@@ -415,10 +415,10 @@ router.get('/api/health', (req, res) => res.json(D.storageInfo()));
 let job = { running: false, name: null, userId: null, log: [] };
 function startJob(name, userId, fn) {
   if (job.running) return false;
-  job = { running: true, name, userId, log: [`▶ ${name} started ${new Date().toLocaleTimeString()}`] };
+  job = { running: true, name, userId, log: [`${name} started ${new Date().toLocaleTimeString()}`] };
   const log = (...a) => { job.log.push(a.join(' ')); if (job.log.length > 2000) job.log.shift(); };
   const origLog = console.log; console.log = log;
-  fn(log).then(r => log('✔ done', JSON.stringify(r))).catch(e => log('✖ error:', e.message))
+  fn(log).then(r => log('Done', JSON.stringify(r))).catch(e => log('Error:', e.message))
     .finally(() => { console.log = origLog; job.running = false; });
   return true;
 }

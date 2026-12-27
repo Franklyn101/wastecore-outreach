@@ -64,7 +64,7 @@ async function searchText(query, pageToken, box, regionCode = 'NG') {
   if (res.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(text)) throw new QuotaError(text);
   // Some keys can't return contact fields: fall back to the basic list once
   if (fields === FULL_FIELDS && res.status === 400 && /field|mask|permission/i.test(text)) {
-    console.log('  ⚠ Google refused phone/website fields for this key — continuing with names and addresses only');
+    console.log('  Note: Google refused phone/website fields for this key — continuing with names and addresses only');
     fields = BASIC_FIELDS;
     return searchText(query, pageToken, box, regionCode);
   }

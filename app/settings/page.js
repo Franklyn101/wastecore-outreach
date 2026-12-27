@@ -26,12 +26,12 @@ export default function SettingsPage() {
   async function save(e) {
     if (e) e.preventDefault();
     setSaveMsg({ text: 'Saving…', cls: '' });
-    try { await persist(); setSaveMsg({ text: 'Saved ✓', cls: 'ok' }); }
+    try { await persist(); setSaveMsg({ text: 'Saved', cls: 'ok' }); }
     catch (err) { setSaveMsg({ text: err.message, cls: 'err' }); }
   }
   async function testSmtp() {
     setTestMsg({ text: 'Saving & testing…', cls: '' });
-    try { await persist(); await api('/api/settings/test', { method: 'POST', body: '{}' }); setTestMsg({ text: 'Connected ✓ your email is ready', cls: 'ok' }); }
+    try { await persist(); await api('/api/settings/test', { method: 'POST', body: '{}' }); setTestMsg({ text: 'Connected — your email is ready', cls: 'ok' }); }
     catch (err) { setTestMsg({ text: 'Failed: ' + err.message, cls: 'err' }); }
   }
   async function learnSite() {
@@ -45,14 +45,14 @@ export default function SettingsPage() {
     try {
       const d = await api('/api/ai/diagnose');
       if (d.error) { toast.error(`AI error: ${d.error}`); return; }
-      if (d.model_ok) { toast.success(`AI ready ✓ using ${d.model}`); return; }
+      if (d.model_ok) { toast.success(`AI ready — using ${d.model}`); return; }
       const sample = (d.models || []).slice(0, 8).join(', ');
       toast.error(`Model "${d.model}" isn't available to your key. Set AI_MODEL to one of: ${sample}${d.models && d.models.length > 8 ? '…' : ''}`, 12000);
     } catch (e) { toast.error(e.message); }
   }
   async function testImap() {
     setImapMsg({ text: 'Saving & testing…', cls: '' });
-    try { await persist(); await api('/api/settings/test-imap', { method: 'POST', body: '{}' }); setImapMsg({ text: 'Connected ✓ reply detection is ready', cls: 'ok' }); }
+    try { await persist(); await api('/api/settings/test-imap', { method: 'POST', body: '{}' }); setImapMsg({ text: 'Connected — reply detection is ready', cls: 'ok' }); }
     catch (err) { setImapMsg({ text: 'Failed: ' + err.message, cls: 'err' }); }
   }
   async function loadPreview() {

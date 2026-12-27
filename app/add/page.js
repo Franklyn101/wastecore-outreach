@@ -43,7 +43,7 @@ export default function AddPage() {
         localStorage.setItem('wc_last_state', form.state || '');
         localStorage.setItem('wc_last_city', form.city || '');
       } catch {}
-      setMsg({ text: `${d.inserted ? 'Saved' : 'Updated existing'} ✓  ·  ${d.added_today} added today`, cls: 'ok' });
+      setMsg({ text: `${d.inserted ? 'Saved' : 'Updated existing'} · ${d.added_today} added today`, cls: 'ok' });
       setForm((f) => ({ ...f, name: '', phone: '', email: '', notes: '' }));
       nameRef.current?.focus();
     } catch (err) { setMsg({ text: err.message, cls: 'err' }); }

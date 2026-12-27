@@ -72,7 +72,7 @@ async function enrichAll({ userId, limit = 500 } = {}) {
     const email = await findEmail(b.website);
     db.prepare(`UPDATE businesses SET email = COALESCE(email, ?), enriched_at = datetime('now') WHERE id = ?`).run(email, b.id);
     if (email) found++;
-    console.log(`  ${email ? '✓' : '·'} ${b.name}${email ? ' → ' + email : ''}`);
+    console.log(`  ${email ? 'found' : '-'} ${b.name}${email ? ' -> ' + email : ''}`);
   }
   return { checked: rows.length, found };
 }

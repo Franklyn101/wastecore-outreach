@@ -71,11 +71,11 @@ async function run({ userId, step = 1, limit, categories, state, city, dryRun = 
       const id = await sendEmail(settings, { to: b.email, ...m, unsubUrl: url });
       logMessage({ user_id: userId, business_id: b.id, channel: 'email', step, to_address: b.email, status: 'sent', provider_id: id, track_token: t });
       sent++;
-      log(`  ✓ ${b.name} → ${b.email}`);
+      log(`  Sent: ${b.name} -> ${b.email}`);
     } catch (e) {
       failed++;
       if (!dryRun) logMessage({ user_id: userId, business_id: b.id, channel: 'email', step, to_address: b.email, status: 'failed', error: e.message });
-      log(`  ✗ ${b.name}: ${e.message}`);
+      log(`  Failed: ${b.name}: ${e.message}`);
       if (/not set up|SMTP|auth|login|credential/i.test(e.message)) { log('Fix your email settings, then run again.'); break; }
       if (/limit|quota|rate|blocked|spam/i.test(e.message)) { log('Your email provider is pushing back — stopping this run.'); break; }
     }

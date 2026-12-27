@@ -37,7 +37,7 @@ async function checkReplies({ userId, days = 30, log = console.log }) {
           D.markReplied(userId, lead.id);
           lead.status = 'replied'; // avoid double-counting within this run
           matched++;
-          log(`↩ reply from ${from} → ${lead.name}`);
+          log(`Reply from ${from} -> ${lead.name}`);
         }
       }
     } finally {
