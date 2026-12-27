@@ -101,7 +101,7 @@ export default function AdminPage() {
               <Dot ok={cfg.paystack}>Paystack {cfg.paystack ? 'on' : 'off'}</Dot>
               <Dot ok={cfg.google}>Google {cfg.google ? 'on' : 'off'}</Dot>
               <span className="tag">Verify {cfg.require_verification ? 'required' : 'off'}</span>
-              <Dot ok={!cfg.job.running}>{cfg.job.running ? `Job running: ${cfg.job.name}` : 'No job running'}</Dot>
+              <Dot ok={!cfg.job.running}>{cfg.job.running ? `Jobs running: ${cfg.job.count}/${cfg.job.max}` : 'No jobs running'}</Dot>
               <span className="tag">{cfg.counts.suspended} suspended</span>
               <span className="tag">{cfg.counts.verified}/{cfg.counts.users} verified</span>
             </div>

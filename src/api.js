@@ -304,7 +304,7 @@ router.post('/api/admin/users/:id/pro-until', requireAdmin, (req, res) => {
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 // Config & health (adds live background-job state)
-router.get('/api/admin/config', requireAdmin, (req, res) => res.json({ ...D.adminConfig(), job: { running: job.running, name: job.name } }));
+router.get('/api/admin/config', requireAdmin, (req, res) => res.json({ ...D.adminConfig(), job: { running: runningJobCount() > 0, count: runningJobCount(), max: MAX_CONCURRENT_JOBS } }));
 router.get('/api/admin/growth', requireAdmin, (req, res) => res.json(D.adminGrowth()));
 router.get('/api/admin/audit', requireAdmin, (req, res) => res.json(D.adminAudit()));
 router.get('/api/admin/export/users.csv', requireAdmin, (req, res) => res.type('text/csv').attachment('nudgelab-users.csv').send(D.exportUsersCsv()));
@@ -326,11 +326,15 @@ router.get('/api/businesses', (req, res) => {
   if (has === 'missing') where.push('phone IS NULL AND email IS NULL AND opted_out = 0');
   if (has === 'opened') where.push("EXISTS (SELECT 1 FROM messages m WHERE m.business_id = b.id AND m.opened_at IS NOT NULL)");
   if (has === 'clicked') where.push("EXISTS (SELECT 1 FROM messages m WHERE m.business_id = b.id AND m.clicked_at IS NOT NULL)");
-  const rows = db.prepare(`SELECT b.* FROM businesses b WHERE ${where.join(' AND ')} ORDER BY b.id DESC LIMIT 2000`).all(...args);
+  const whereSql = where.join(' AND ');
+  const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const total = db.prepare(`SELECT COUNT(*) n FROM businesses b WHERE ${whereSql}`).get(...args).n;
+  const rows = db.prepare(`SELECT b.* FROM businesses b WHERE ${whereSql} ORDER BY b.id DESC LIMIT ? OFFSET ?`).all(...args, limit, offset);
   const msgStmt = db.prepare(`SELECT channel, step, status, sent_at, delivered_at, opened_at, open_count, clicked_at, click_count, delivery_status
     FROM messages WHERE business_id = ? AND status IN ('sent','failed') ORDER BY id`);
   for (const r of rows) r.messages = msgStmt.all(r.id);
-  res.json(rows);
+  res.json({ rows, total, limit, offset });
 });
 router.patch('/api/businesses/:id', (req, res) => {
   const own = db.prepare('SELECT id FROM businesses WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
@@ -411,15 +415,33 @@ router.delete('/api/searches/:id', (req, res) => {
 });
 router.get('/api/health', (req, res) => res.json(D.storageInfo()));
 
-// ---------------- Background jobs (one at a time across the platform) ----------------
-let job = { running: false, name: null, userId: null, log: [] };
+// ---------------- Background jobs (per-user, bounded global concurrency) ----------------
+// Each user gets their own job slot so one user's search no longer blocks everyone.
+// Modules log via console.log; we route those lines to the running job's buffer with
+// AsyncLocalStorage (installed once) so concurrent jobs keep separate logs.
+const { AsyncLocalStorage } = require('node:async_hooks');
+const jobLogStore = new AsyncLocalStorage();
+const _origConsoleLog = console.log;
+console.log = (...a) => { const sink = jobLogStore.getStore(); if (sink) sink(a.map(String).join(' ')); else _origConsoleLog(...a); };
+
+const jobs = new Map(); // userId -> { running, name, userId, log:[], at }
+const MAX_CONCURRENT_JOBS = Number(process.env.MAX_CONCURRENT_JOBS || 4);
+function runningJobCount() { let n = 0; for (const j of jobs.values()) if (j.running) n++; return n; }
+// 'self' = this user already has a job running; 'full' = platform at capacity; true = started
 function startJob(name, userId, fn) {
-  if (job.running) return false;
-  job = { running: true, name, userId, log: [`${name} started ${new Date().toLocaleTimeString()}`] };
-  const log = (...a) => { job.log.push(a.join(' ')); if (job.log.length > 2000) job.log.shift(); };
-  const origLog = console.log; console.log = log;
-  fn(log).then(r => log('Done', JSON.stringify(r))).catch(e => log('Error:', e.message))
-    .finally(() => { console.log = origLog; job.running = false; });
+  const existing = jobs.get(userId);
+  if (existing && existing.running) return 'self';
+  if (runningJobCount() >= MAX_CONCURRENT_JOBS) return 'full';
+  if (jobs.size > 500) for (const [uid, j] of jobs) { if (!j.running && Date.now() - (j.at || 0) > 3.6e6) jobs.delete(uid); }
+  const job = { running: true, name, userId, log: [`${name} started ${new Date().toLocaleTimeString()}`], at: Date.now() };
+  jobs.set(userId, job);
+  const log = (...a) => { job.log.push(a.map(String).join(' ')); if (job.log.length > 2000) job.log.shift(); };
+  jobLogStore.run(log, () => {
+    Promise.resolve(fn(log))
+      .then(r => log('Done', JSON.stringify(r)))
+      .catch(e => log('Error:', e.message))
+      .finally(() => { job.running = false; job.at = Date.now(); });
+  });
   return true;
 }
 async function findRun(userId, source, b, runner) {
@@ -456,12 +478,15 @@ router.post('/api/jobs/:name', (req, res) => {
     replies: log => require('./replies').checkReplies({ userId, days: Number(b.days) || 30, log }),
   };
   if (!fns[name]) return res.status(404).json({ error: 'unknown job' });
-  if (!startJob(name, userId, fns[name])) {
-    return res.status(409).json({ error: job.userId === userId ? `"${job.name}" is still running` : 'The server is busy with another search — try again in a moment.' });
-  }
+  const r = startJob(name, userId, fns[name]);
+  if (r === 'self') return res.status(409).json({ error: `Your "${name}" is still running — wait for it to finish.` });
+  if (r === 'full') return res.status(409).json({ error: 'The server is handling several searches right now — try again in a few seconds.' });
   res.json({ ok: true });
 });
-router.get('/api/jobs', (req, res) => res.json(job.userId === req.user.id ? job : { running: false, name: null, log: [] }));
+router.get('/api/jobs', (req, res) => {
+  const j = jobs.get(req.user.id);
+  res.json(j ? { running: j.running, name: j.name, log: j.log } : { running: false, name: null, log: [] });
+});
 router.get('/api/categories', (req, res) => res.json(Object.keys(require('./categories'))));
 
 module.exports = { router, currentUser };

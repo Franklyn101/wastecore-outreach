@@ -322,11 +322,17 @@ function setUserPassword(id, password) {
 const userByEmail = email => getUser(db.prepare('SELECT id FROM users WHERE email = ?').get(String(email || '').trim().toLowerCase())?.id);
 
 // ---- Anti-abuse: cap free signups per IP over a window ----
-const ACCOUNTS_PER_IP = Number(process.env.FREE_ACCOUNTS_PER_IP || 3);
+const ACCOUNTS_PER_IP = Number(process.env.FREE_ACCOUNTS_PER_IP || 20);
 const ACCOUNT_WINDOW_DAYS = Number(process.env.FREE_ACCOUNT_WINDOW_DAYS || 30);
+// Email verification (when configured) is the real abuse control; don't also cap
+// by IP, which wrongly blocks the many legitimate users behind one NAT/carrier IP.
+const verificationEnforced = () => !!(process.env.PLATFORM_SMTP_HOST && process.env.PLATFORM_SMTP_USER) && process.env.REQUIRE_EMAIL_VERIFICATION !== 'off';
 const recordSignup = ip => db.prepare('INSERT INTO signup_log (ip) VALUES (?)').run(ip || 'unknown');
 const signupsFromIp = ip => db.prepare("SELECT COUNT(*) n FROM signup_log WHERE ip = ? AND at > datetime('now', ?)").get(ip || 'unknown', `-${ACCOUNT_WINDOW_DAYS} days`).n;
-function signupAllowed(ip) { return !ip || ip === 'unknown' ? true : signupsFromIp(ip) < ACCOUNTS_PER_IP; }
+function signupAllowed(ip) {
+  if (verificationEnforced()) return true; // verification gates abuse; don't block shared IPs
+  return !ip || ip === 'unknown' ? true : signupsFromIp(ip) < ACCOUNTS_PER_IP;
+}
 
 // ---------------- Settings ----------------
 function getSettings(userId) {
@@ -523,11 +529,14 @@ function adminOverview() {
   };
 }
 function adminUsers() {
+  // Grouped aggregates joined once (avoids per-user correlated subqueries that
+  // scale as users × rows and block the event loop at scale).
   return db.prepare(`SELECT u.id, u.email, u.name, u.plan, u.pro_until, u.is_admin, u.suspended, u.email_verified, u.created_at,
-      (SELECT COUNT(*) FROM businesses b WHERE b.user_id = u.id) AS leads,
-      (SELECT COUNT(*) FROM messages m WHERE m.user_id = u.id AND m.channel='email' AND m.status='sent') AS emails,
-      (SELECT MAX(sent_at) FROM messages m WHERE m.user_id = u.id) AS last_send
-    FROM users u ORDER BY u.id DESC`).all().map(u => ({ ...u, is_admin: !!u.is_admin, suspended: !!u.suspended, email_verified: !!u.email_verified, pro: isProNow(u) }));
+      IFNULL(b.leads, 0) AS leads, IFNULL(m.emails, 0) AS emails, m.last_send
+    FROM users u
+    LEFT JOIN (SELECT user_id, COUNT(*) AS leads FROM businesses GROUP BY user_id) b ON b.user_id = u.id
+    LEFT JOIN (SELECT user_id, SUM(CASE WHEN channel='email' AND status='sent' THEN 1 ELSE 0 END) AS emails, MAX(sent_at) AS last_send FROM messages GROUP BY user_id) m ON m.user_id = u.id
+    ORDER BY u.id DESC`).all().map(u => ({ ...u, is_admin: !!u.is_admin, suspended: !!u.suspended, email_verified: !!u.email_verified, pro: isProNow(u) }));
 }
 function adminPayments() {
   return db.prepare(`SELECT p.id, p.reference, p.amount, p.currency, p.days, p.status, p.created_at, p.paid_at, u.email

@@ -36,6 +36,8 @@ export default function Dashboard() {
   const [hist, setHist] = useState([]);
   const [active, setActive] = useState(null);
   const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const rowsRef = useRef([]);
   const [log, setLog] = useState('Idle.');
   const [running, setRunning] = useState(false);
 
@@ -84,13 +86,22 @@ export default function Dashboard() {
 
   const loadHistory = useCallback(async () => { const h = await api('/api/searches'); setHist(h); return h; }, []);
 
-  const load = useCallback(async () => {
+  const PAGE = 200;
+  const load = useCallback(async (keep = false) => {
     const [st = '', ci = ''] = (farea || '').split('|');
-    const p = new URLSearchParams({ q, category: fcat, status: fstatus, has: fhas, state: st, city: ci, search: activeRef.current || '' });
+    const want = keep ? Math.min(Math.max(rowsRef.current.length, PAGE), 500) : PAGE;
+    const p = new URLSearchParams({ q, category: fcat, status: fstatus, has: fhas, state: st, city: ci, search: activeRef.current || '', limit: String(want), offset: '0' });
     ls.set('wc_filters', { q, area: farea, cat: fcat, status: fstatus, has: fhas, active: activeRef.current });
     const r = await api('/api/businesses?' + p);
-    setRows(r);
+    setRows(r.rows || []); setTotal(r.total || 0);
   }, [q, farea, fcat, fstatus, fhas]);
+  const loadMore = useCallback(async () => {
+    const [st = '', ci = ''] = (farea || '').split('|');
+    const p = new URLSearchParams({ q, category: fcat, status: fstatus, has: fhas, state: st, city: ci, search: activeRef.current || '', limit: String(PAGE), offset: String(rowsRef.current.length) });
+    const r = await api('/api/businesses?' + p);
+    setRows((prev) => [...prev, ...(r.rows || [])]); setTotal(r.total || 0);
+  }, [q, farea, fcat, fstatus, fhas]);
+  useEffect(() => { rowsRef.current = rows; }, [rows]);
 
   // initial load
   useEffect(() => {
@@ -114,7 +125,7 @@ export default function Dashboard() {
 
   // periodic refresh
   useEffect(() => {
-    const t = setInterval(() => { if (document.visibilityState === 'visible') { loadStats(); load(); } }, 30000);
+    const t = setInterval(() => { if (document.visibilityState === 'visible') { loadStats(); load(true); } }, 30000);
     return () => clearInterval(t);
   }, [loadStats, load]);
 
@@ -164,7 +175,7 @@ export default function Dashboard() {
   async function patch(id, body) { await api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify(body) }); loadStats(); }
   async function saveContact(id, field, value, el) {
     const v = (value || '').trim(); if (!v) return;
-    try { await api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify({ [field]: v }) }); load(); loadStats(); }
+    try { await api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify({ [field]: v }) }); load(true); loadStats(); }
     catch (e) { if (el) el.style.borderColor = 'var(--red)'; toast.error(e.message); }
   }
   async function importCsv(file) {
@@ -394,7 +405,7 @@ export default function Dashboard() {
             <option value="">Any contact</option><option value="email">Has email</option><option value="whatsapp">Has WhatsApp</option>
             <option value="missing">Missing contact</option><option value="opened">Opened / read</option><option value="clicked">Clicked link</option>
           </select>
-          <span className="muted">{rows.length} shown</span>
+          <span className="muted">{total > rows.length ? `${rows.length} of ${total} shown` : `${rows.length} shown`}</span>
         </div>
 
         {/* leads table */}
@@ -428,6 +439,11 @@ export default function Dashboard() {
             </tbody>
           </table>
         </div>
+        {rows.length < total && (
+          <div style={{ textAlign: 'center', marginTop: 12 }}>
+            <button className="btn ghost" onClick={loadMore}>Load more ({total - rows.length} left)</button>
+          </div>
+        )}
       </main>
     </>
   );
