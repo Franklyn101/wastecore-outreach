@@ -670,13 +670,18 @@ async function ensureOwner() {
   } catch (e) { console.error('ensureOwner:', e.message); }
 }
 
+// Create tables/indexes for the active backend (used by init and the migration script).
+async function ensureSchema() {
+  await dbx.exec(dbx.backend === 'pg' ? PG_SCHEMA : SQLITE_SCHEMA);
+  if (dbx.backend === 'sqlite') await ensureColsSqlite();
+}
+
 let ready = null;
 async function init() {
   if (ready) return ready;
   ready = (async () => {
     await dbx.init();
-    await dbx.exec(dbx.backend === 'pg' ? PG_SCHEMA : SQLITE_SCHEMA);
-    if (dbx.backend === 'sqlite') await ensureColsSqlite();
+    await ensureSchema();
     KEYS = await loadKeys();
     await migrateLegacy();
     // Encrypt any SMTP passwords stored as plaintext before encryption existed
@@ -694,7 +699,7 @@ async function init() {
 }
 
 module.exports = {
-  init, dbx, token, shortToken,
+  init, ensureSchema, PG_SCHEMA, SQLITE_SCHEMA, dbx, token, shortToken,
   createUser, verifyLogin, getUser, userByEmail, setPlan, createSession, getSessionUser, destroySession, deleteUser,
   createEmailToken, consumeEmailToken, markVerified, setUserPassword,
   recordSignup, signupAllowed, loginBlockedSeconds, noteLoginFail, clearLoginFail,

@@ -1,8 +1,9 @@
 # Scaling NudgeLab: SQLite → Postgres + stateless process
 
-**Status:** Phases 1 & 2 done on branch `postgres-migration` (async data layer +
-dual-backend `dbx.js`; DB-backed job queue + login throttle), tested on SQLite.
-Phase 0 provisioning done (Railway Postgres added). Phases 3/4 pending.
+**Status:** Phases 1, 2 & 3 done on branch `postgres-migration` and **validated against a
+real Postgres 16** (async data layer + dual-backend `dbx.js`; DB-backed job queue + login
+throttle; `scripts/sqlite-to-pg.js` migration). Phase 0 provisioning done (Railway Postgres
+added). Only Phase 4 (cutover) remains — that's the production step you run when ready.
 **Goal:** remove the single-instance ceiling so NudgeLab can run 2+ app
 instances behind Railway and survive real concurrent load.
 
@@ -169,7 +170,17 @@ and the throttle. Original checklist below.
 - [ ] **`ensureOwner()`**: keep, but make it safe under concurrent boots
       (`ON CONFLICT DO NOTHING` on the owner email).
 
-### Phase 3 — Data migration (one-time)
+### Phase 3 — Data migration (one-time) — ✅ DONE & TESTED (branch)
+`scripts/sqlite-to-pg.js` copies every table in FK order (meta first so the enc_key lands
+before anything needs it), preserves ids, bumps sequences, copies encrypted secrets
+verbatim, and verifies counts. Validated against a real Postgres 16: a realistic SQLite DB
+(users, settings with encrypted SMTP passwords, businesses, messages, a payment) migrated
+with matching counts; then the app ran on the migrated DB — logins worked, SMTP passwords
+decrypted (enc_key carried over), admin counts were right, and new inserts got fresh ids
+(no sequence collision). SQL-dialect edge cases (parameterized `datetime('now', ?)`
+intervals, `date()` comparisons, `IFNULL`, `SUM`) and the job worker's `FOR UPDATE SKIP
+LOCKED` were all exercised on real Postgres. Original checklist below.
+
 - [ ] Script `scripts/sqlite-to-pg.js`: open the SQLite file read-only, create
       the Postgres schema, copy each table in id order in batches, reset
       sequences (`setval`) to `max(id)+1`. Copy order respects FKs: `users`

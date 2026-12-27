@@ -54,7 +54,7 @@ function toPg(sql, params) {
   let text = sql;
   // date/time helpers
   text = text.replace(/datetime\('now',\s*'([^']*)'\)/gi, "(now() + interval '$1')");
-  text = text.replace(/datetime\('now',\s*\?\)/gi, '(now() + ($$?)::interval)'); // ? handled in placeholder pass
+  text = text.replace(/datetime\('now',\s*\?\)/gi, '(now() + (?)::interval)'); // the ? is renumbered in the placeholder pass below
   text = text.replace(/datetime\('now'\)/gi, 'now()');
   text = text.replace(/date\('now'\)/gi, 'current_date');
   text = text.replace(/\bdate\(([^')][^)]*)\)/gi, '($1)::date'); // date(col) -> (col)::date  (after date('now'))
@@ -81,8 +81,12 @@ function toPg(sql, params) {
 // ---------------------------------------------------------------- public API
 async function init() {
   if (backend === 'pg') {
-    const { Pool } = require('pg');
-    pool = new Pool({ connectionString: process.env.DATABASE_URL, max: Number(process.env.PG_POOL_MAX || 10) });
+    const pg = require('pg');
+    // node-postgres returns int8/bigint (and COUNT/SUM) as strings to avoid precision loss.
+    // Our ids and counts are well within Number.MAX_SAFE_INTEGER, so parse them as numbers —
+    // otherwise `id === req.user.id` (string vs number) and arithmetic on counts break.
+    pg.types.setTypeParser(20, v => (v === null ? null : parseInt(v, 10)));
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: Number(process.env.PG_POOL_MAX || 10) });
     await pool.query('SELECT 1');
   } else {
     const emit = process.emitWarning;
