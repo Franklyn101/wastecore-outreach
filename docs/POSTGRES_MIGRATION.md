@@ -191,17 +191,35 @@ LOCKED` were all exercised on real Postgres. Original checklist below.
 - [ ] Verify: row counts per table match Phase 0; spot-check a few users'
       leads/emails; confirm an admin login works against PG.
 
-### Phase 4 — Rollout & rollback
-- [ ] Deploy Phase 1+2 code with the **SQLite backend still active** (no
-      behavior change) → confirm green in prod.
-- [ ] Short maintenance window: stop the app, run `sqlite-to-pg.js`, set
-      `DATABASE_URL`, redeploy. App now on Postgres.
-- [ ] Bump Railway to **2 instances**; confirm sessions, throttle, and jobs
-      work across both (log in on one, verify on the other; start a job,
-      watch it run on a worker).
-- [ ] **Rollback:** keep the SQLite Volume untouched for a week. If Postgres
-      misbehaves, unset `DATABASE_URL` → app falls back to SQLite backend at
-      the last-migrated state (acceptable because the window was minutes).
+### Phase 4 — Rollout & rollback (the production cutover — run when ready)
+Prereqs: `SECRET_KEY` is set on the app service (so encrypted SMTP/IMAP passwords keep
+decrypting). Postgres is already provisioned.
+
+1. **Ship the code.** Merge `postgres-migration` → `main` (or deploy the branch). Because
+   `DATABASE_URL` is **not** yet on the app service, it still runs on SQLite — no behaviour
+   change. Confirm prod is green.
+2. **Migrate the data (brief window).** Open a shell on the running service
+   (`railway ssh`), then run the migration with the **internal** Postgres URL:
+   ```
+   DATABASE_URL="postgresql://postgres:PASSWORD@postgres.railway.internal:5432/railway" \
+   SQLITE_PATH=/data/outreach.db \
+   node scripts/sqlite-to-pg.js
+   ```
+   It prints per-table counts and a sqlite→pg verification. Do this when traffic is low;
+   any writes made *after* the copy and *before* step 3 won't carry over (fine for a
+   minutes-long window on a pre-scale app).
+3. **Flip to Postgres.** On the app service → **Variables**, add
+   `DATABASE_URL = ${{Postgres.DATABASE_URL}}` (reference variable). Redeploy. The app now
+   runs on Postgres.
+4. **Verify.** Log in, open the dashboard and `/admin`, start a search/send job and watch
+   it run. Confirm an existing user's SMTP settings still work (proves enc_key carried over).
+5. **Scale out.** Railway service → **Settings → Replicas** → set **2**. Confirm sessions,
+   the login throttle, and jobs work across both (log in via one, verify via the other;
+   start a job, see it claimed once).
+6. **Rollback (keep for ~1 week).** Leave the SQLite Volume untouched. If Postgres
+   misbehaves, **remove** `DATABASE_URL` from the app service and redeploy → it falls back
+   to SQLite at the pre-cutover state. After a week of healthy Postgres, you can detach the
+   Volume. Also rotate the Postgres password once (it was exposed in chat during setup).
 
 ---
 
