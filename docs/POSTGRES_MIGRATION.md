@@ -1,7 +1,8 @@
 # Scaling NudgeLab: SQLite → Postgres + stateless process
 
-**Status:** Phase 1 done on branch `postgres-migration` (async data layer + dual-backend
-`dbx.js`, tested on SQLite); Phases 0/2/3/4 pending.
+**Status:** Phases 1 & 2 done on branch `postgres-migration` (async data layer +
+dual-backend `dbx.js`; DB-backed job queue + login throttle), tested on SQLite.
+Phase 0 provisioning done (Railway Postgres added). Phases 3/4 pending.
 **Goal:** remove the single-instance ceiling so NudgeLab can run 2+ app
 instances behind Railway and survive real concurrent load.
 
@@ -134,7 +135,16 @@ module.exports = { one, many, run, tx, init };
 - [ ] Test the whole app on the **SQLite backend** of `dbx.js` first (fast,
       local), then against a throwaway Postgres.
 
-### Phase 2 — Externalize in-process state (required for >1 instance)
+### Phase 2 — Externalize in-process state (required for >1 instance) — ✅ DONE (branch)
+Done on `postgres-migration`: login throttle moved to a `login_attempts` table
+(`D.loginBlockedSeconds/noteLoginFail/clearLoginFail`); background jobs moved to a
+`job_queue` table with a polling worker in `src/jobs.js` (atomic claim via FOR UPDATE
+SKIP LOCKED on PG / a short tx on SQLite, per-user one-active-job via a unique partial
+index, a heartbeat lease with stale-job reclaim, and log streamed to the row). The HTTP
+layer just enqueues and reads. `send` jobs are never auto-reclaimed (no double-send).
+Verified on SQLite: enqueue/self-lock/run/complete, 5 users' jobs running concurrently,
+and the throttle. Original checklist below.
+
 - [ ] **Sessions:** already in the DB (`sessions` table) — good, nothing to do
       beyond confirming the query path is async.
 - [ ] **Login throttle** (`FAILS` map in `api.js`): move to a

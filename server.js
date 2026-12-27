@@ -11,8 +11,10 @@ const handle = nextApp.getRequestHandler();
 
 const { router, currentUser } = require('./src/api');
 const D = require('./src/db');
+const jobs = require('./src/jobs');
 
 Promise.all([nextApp.prepare(), D.init()]).then(() => {
+  jobs.startWorker().catch(e => console.error('job worker:', e.message)); // DB-backed background-job runner
   const app = express();
   app.set('trust proxy', 1);
   // rawBody kept for webhook signature checks

@@ -160,6 +160,29 @@ async function signupAllowed(ip) {
   return (await signupsFromIp(ip)) < ACCOUNTS_PER_IP;
 }
 
+// ---- Login brute-force throttle (DB-backed so it works across instances) ----
+const LOGIN_WIN_MS = 15 * 60 * 1000, LOGIN_BLOCK_MS = 15 * 60 * 1000;
+const tsStr = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+async function loginBlockedSeconds(key) {
+  const r = await dbx.one('SELECT until FROM login_attempts WHERE key = ?', key);
+  if (!r?.until) return 0;
+  const ms = toDate(r.until).getTime() - Date.now();
+  return ms > 0 ? Math.ceil(ms / 1000) : 0;
+}
+async function noteLoginFail(key, max) {
+  const now = Date.now();
+  const r = await dbx.one('SELECT count, first_at FROM login_attempts WHERE key = ?', key);
+  let count, first;
+  if (!r || now - toDate(r.first_at).getTime() > LOGIN_WIN_MS) { count = 1; first = now; }
+  else { count = r.count + 1; first = toDate(r.first_at).getTime(); }
+  const until = count >= max ? now + LOGIN_BLOCK_MS : null;
+  await dbx.run(`INSERT INTO login_attempts (key, count, first_at, until) VALUES (?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET count = excluded.count, first_at = excluded.first_at, until = excluded.until`,
+    [key, count, tsStr(first), until ? tsStr(until) : null]);
+  if (Math.random() < 0.02) await dbx.run('DELETE FROM login_attempts WHERE (until IS NULL OR until < ?) AND first_at < ?', [tsStr(now), tsStr(now - LOGIN_WIN_MS)]);
+}
+const clearLoginFail = (key) => dbx.run('DELETE FROM login_attempts WHERE key = ?', key);
+
 // ---------------- Settings ----------------
 async function getSettings(userId) {
   return (await dbx.one('SELECT * FROM user_settings WHERE user_id = ?', userId)) || { user_id: userId };
@@ -508,11 +531,18 @@ CREATE TABLE IF NOT EXISTS signup_log (ip TEXT, at TEXT DEFAULT (datetime('now')
 CREATE TABLE IF NOT EXISTS admin_actions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id INTEGER, admin_email TEXT, action TEXT,
   target_id INTEGER, detail TEXT, at TEXT DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS job_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL, args TEXT, status TEXT DEFAULT 'queued', log TEXT DEFAULT '', result TEXT,
+  instance_id TEXT, created_at TEXT DEFAULT (datetime('now')), started_at TEXT, finished_at TEXT, locked_at TEXT);
+CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, count INTEGER DEFAULT 0, first_at TEXT, until TEXT);
 CREATE INDEX IF NOT EXISTS idx_signup_ip ON signup_log(ip, at);
 CREATE INDEX IF NOT EXISTS idx_msg_biz ON messages(business_id, channel);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_token ON messages(track_token);
 CREATE INDEX IF NOT EXISTS idx_msg_provider ON messages(provider_id);
 CREATE INDEX IF NOT EXISTS idx_biz_user ON businesses(user_id, state, city);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_job_user_active ON job_queue(user_id) WHERE status IN ('queued','running');
+CREATE INDEX IF NOT EXISTS idx_job_claim ON job_queue(status, id);
 `;
 
 // Postgres schema — equivalent tables. Flags kept as INTEGER (0/1) to match the code.
@@ -567,11 +597,18 @@ CREATE TABLE IF NOT EXISTS signup_log (ip TEXT, at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS admin_actions (
   id BIGSERIAL PRIMARY KEY, admin_id BIGINT, admin_email TEXT, action TEXT,
   target_id BIGINT, detail TEXT, at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS job_queue (
+  id BIGSERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL, args TEXT, status TEXT DEFAULT 'queued', log TEXT DEFAULT '', result TEXT,
+  instance_id TEXT, created_at TIMESTAMPTZ DEFAULT now(), started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, locked_at TIMESTAMPTZ);
+CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, count INTEGER DEFAULT 0, first_at TIMESTAMPTZ, until TIMESTAMPTZ);
 CREATE INDEX IF NOT EXISTS idx_signup_ip ON signup_log(ip, at);
 CREATE INDEX IF NOT EXISTS idx_msg_biz ON messages(business_id, channel);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_token ON messages(track_token);
 CREATE INDEX IF NOT EXISTS idx_msg_provider ON messages(provider_id);
 CREATE INDEX IF NOT EXISTS idx_biz_user ON businesses(user_id, state, city);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_job_user_active ON job_queue(user_id) WHERE status IN ('queued','running');
+CREATE INDEX IF NOT EXISTS idx_job_claim ON job_queue(status, id);
 `;
 
 // SQLite-only column back-fill for databases created before newer columns existed.
@@ -660,7 +697,8 @@ module.exports = {
   init, dbx, token, shortToken,
   createUser, verifyLogin, getUser, userByEmail, setPlan, createSession, getSessionUser, destroySession, deleteUser,
   createEmailToken, consumeEmailToken, markVerified, setUserPassword,
-  recordSignup, signupAllowed, grantPro, recordPayment, paymentByRef, completePayment,
+  recordSignup, signupAllowed, loginBlockedSeconds, noteLoginFail, clearLoginFail,
+  grantPro, recordPayment, paymentByRef, completePayment,
   getSettings, saveSettings, getSmtpConfig, getImapConfig, emailReady, imapReady, markReplied, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
   trackOpen, trackClick, trackProviderStatus, storageInfo,

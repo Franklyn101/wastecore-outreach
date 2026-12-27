@@ -33,18 +33,7 @@ function clearSessionCookie(res) {
 }
 const currentUser = req => D.getSessionUser(parseCookies(req).sid); // returns a Promise
 
-// ---------------- Login brute-force throttle (in-memory) ----------------
-const FAILS = new Map();
-const WIN = 15 * 60 * 1000, BLOCK = 15 * 60 * 1000;
-function blockedSeconds(key) { const e = FAILS.get(key); return e && e.until > Date.now() ? Math.ceil((e.until - Date.now()) / 1000) : 0; }
-function noteFail(key, max) {
-  let e = FAILS.get(key);
-  if (!e || Date.now() - e.first > WIN) e = { count: 0, first: Date.now(), until: 0 };
-  e.count++; if (e.count >= max) e.until = Date.now() + BLOCK;
-  FAILS.set(key, e);
-  if (FAILS.size > 5000) for (const [k, v] of FAILS) if (v.until < Date.now() && Date.now() - v.first > WIN) FAILS.delete(k);
-}
-const clearFail = key => FAILS.delete(key);
+const jobs = require('./jobs'); // DB-backed background-job queue + worker
 
 const router = express.Router();
 
@@ -117,12 +106,12 @@ router.post('/api/reset', async (req, res) => {
 router.post('/api/login', async (req, res) => {
   const { email, password } = req.body || {};
   const idKey = `id:${req.ip}|${String(email || '').toLowerCase()}`, ipKey = `ip:${req.ip}`;
-  const wait = Math.max(blockedSeconds(idKey), blockedSeconds(ipKey));
+  const wait = Math.max(await D.loginBlockedSeconds(idKey), await D.loginBlockedSeconds(ipKey));
   if (wait) return res.status(429).json({ error: `Too many attempts. Try again in about ${Math.ceil(wait / 60)} minute(s).` });
   const user = await D.verifyLogin(email, password);
-  if (!user) { noteFail(idKey, 6); noteFail(ipKey, 30); return res.status(401).json({ error: 'Wrong email or password' }); }
+  if (!user) { await D.noteLoginFail(idKey, 6); await D.noteLoginFail(ipKey, 30); return res.status(401).json({ error: 'Wrong email or password' }); }
   if (user.suspended) return res.status(403).json({ error: 'This account has been suspended. Please contact support.' });
-  clearFail(idKey);
+  await D.clearLoginFail(idKey);
   setSessionCookie(req, res, await D.createSession(user.id));
   res.json({ ok: true, user });
 });
@@ -310,7 +299,7 @@ router.post('/api/admin/users/:id/pro-until', requireAdmin, async (req, res) => 
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 // Config & health (adds live background-job state)
-router.get('/api/admin/config', requireAdmin, async (req, res) => res.json({ ...(await D.adminConfig()), job: { running: runningJobCount() > 0, count: runningJobCount(), max: MAX_CONCURRENT_JOBS } }));
+router.get('/api/admin/config', requireAdmin, async (req, res) => { const count = await jobs.runningCount(); res.json({ ...(await D.adminConfig()), job: { running: count > 0, count, max: jobs.MAX_CONCURRENT_JOBS } }); });
 router.get('/api/admin/growth', requireAdmin, async (req, res) => res.json(await D.adminGrowth()));
 router.get('/api/admin/audit', requireAdmin, async (req, res) => res.json(await D.adminAudit()));
 router.get('/api/admin/export/users.csv', requireAdmin, async (req, res) => res.type('text/csv').attachment('nudgelab-users.csv').send(await D.exportUsersCsv()));
@@ -421,78 +410,16 @@ router.delete('/api/searches/:id', async (req, res) => {
 });
 router.get('/api/health', async (req, res) => res.json(await D.storageInfo()));
 
-// ---------------- Background jobs (per-user, bounded global concurrency) ----------------
-// Each user gets their own job slot so one user's search no longer blocks everyone.
-// Modules log via console.log; we route those lines to the running job's buffer with
-// AsyncLocalStorage (installed once) so concurrent jobs keep separate logs.
-const { AsyncLocalStorage } = require('node:async_hooks');
-const jobLogStore = new AsyncLocalStorage();
-const _origConsoleLog = console.log;
-console.log = (...a) => { const sink = jobLogStore.getStore(); if (sink) sink(a.map(String).join(' ')); else _origConsoleLog(...a); };
-
-const jobs = new Map(); // userId -> { running, name, userId, log:[], at }
-const MAX_CONCURRENT_JOBS = Number(process.env.MAX_CONCURRENT_JOBS || 4);
-function runningJobCount() { let n = 0; for (const j of jobs.values()) if (j.running) n++; return n; }
-// 'self' = this user already has a job running; 'full' = platform at capacity; true = started
-function startJob(name, userId, fn) {
-  const existing = jobs.get(userId);
-  if (existing && existing.running) return 'self';
-  if (runningJobCount() >= MAX_CONCURRENT_JOBS) return 'full';
-  if (jobs.size > 500) for (const [uid, j] of jobs) { if (!j.running && Date.now() - (j.at || 0) > 3.6e6) jobs.delete(uid); }
-  const job = { running: true, name, userId, log: [`${name} started ${new Date().toLocaleTimeString()}`], at: Date.now() };
-  jobs.set(userId, job);
-  const log = (...a) => { job.log.push(a.map(String).join(' ')); if (job.log.length > 2000) job.log.shift(); };
-  jobLogStore.run(log, () => {
-    Promise.resolve(fn(log))
-      .then(r => log('Done', JSON.stringify(r)))
-      .catch(e => log('Error:', e.message))
-      .finally(() => { job.running = false; job.at = Date.now(); });
-  });
-  return true;
-}
-async function findRun(userId, source, b, runner) {
-  let resolved, histState, histCity;
-  if (b.place && String(b.place).trim()) {
-    const geo = await geocode(b.place);
-    if (!geo) throw new Error(`Couldn't find "${b.place}". Try "City, Country", e.g. "Accra, Ghana".`);
-    resolved = { box: geo.box, cc: geo.cc, placeLabel: geo.name, storeState: geo.country, storeCity: geo.name };
-    histState = geo.country; histCity = geo.name;
-  } else {
-    resolved = { state: b.state, city: b.city };
-    histState = findState(b.state)?.name || b.state; histCity = b.city;
-  }
-  const only = b.only?.length ? b.only : undefined;
-  const ql = await D.quota(userId);
-  const maxNew = ql.pro ? Infinity : ql.leads.left;
-  const sid = await D.startSearch(userId, { source, state: histState, city: histCity, categories: b.only });
-  if (maxNew <= 0) { await D.finishSearch(sid); return { quota_reached: true, inserted: 0, search_id: sid, note: 'Free lead limit reached — upgrade to find more.' }; }
-  try { const r = await runner({ ...resolved, only, userId, searchId: sid, maxNew }); await D.finishSearch(sid); return { ...r, search_id: sid }; }
-  catch (e) { await D.finishSearch(sid, { error: e.message }); throw e; }
-}
-router.post('/api/jobs/:name', (req, res) => {
+// ---------------- Background jobs (DB-backed queue; the worker lives in src/jobs.js) ----------------
+router.post('/api/jobs/:name', async (req, res) => {
   const { name } = req.params, b = req.body || {}, userId = req.user.id;
+  if (!jobs.JOB_TYPES.includes(name)) return res.status(404).json({ error: 'unknown job' });
   if (name === 'send' && b.live === true && verifyRequired(req.user)) return res.status(403).json({ error: 'Please confirm your email before sending.', verify: true });
-  const fns = {
-    discover: () => findRun(userId, 'google', b, args => require('./places').discover(args)),
-    osm: () => findRun(userId, 'osm', b, args => require('./osm').discoverOSM(args)),
-    enrich: () => require('./enrich').enrichAll({ userId, limit: Number(b.limit) || 500 }),
-    send: log => require('./campaign').run({
-      userId, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,
-      categories: b.only?.length ? b.only : undefined, state: b.state || undefined, city: b.city || undefined,
-      dryRun: b.live !== true, log,
-    }),
-    replies: log => require('./replies').checkReplies({ userId, days: Number(b.days) || 30, log }),
-  };
-  if (!fns[name]) return res.status(404).json({ error: 'unknown job' });
-  const r = startJob(name, userId, fns[name]);
+  const r = await jobs.enqueue(userId, name, b);
   if (r === 'self') return res.status(409).json({ error: `Your "${name}" is still running — wait for it to finish.` });
-  if (r === 'full') return res.status(409).json({ error: 'The server is handling several searches right now — try again in a few seconds.' });
   res.json({ ok: true });
 });
-router.get('/api/jobs', (req, res) => {
-  const j = jobs.get(req.user.id);
-  res.json(j ? { running: j.running, name: j.name, log: j.log } : { running: false, name: null, log: [] });
-});
+router.get('/api/jobs', async (req, res) => res.json(await jobs.getUserJob(req.user.id)));
 router.get('/api/categories', (req, res) => res.json(Object.keys(require('./categories'))));
 
 module.exports = { router, currentUser };
