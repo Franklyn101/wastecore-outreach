@@ -1,5 +1,5 @@
 // Visits each business website (homepage + common contact pages) to find an email address.
-const { db } = require('./db');
+const dbx = require('./dbx');
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const BAD = /(\.png|\.jpg|\.jpeg|\.gif|\.webp|\.svg|example\.|sentry|wixpress|domain\.com|email\.com|yourname|@2x)/i;
@@ -65,12 +65,12 @@ async function findEmail(website) {
 }
 
 async function enrichAll({ userId, limit = 500 } = {}) {
-  const rows = db.prepare(`SELECT id, name, website FROM businesses
-    WHERE user_id = ? AND website IS NOT NULL AND email IS NULL AND enriched_at IS NULL LIMIT ?`).all(userId, limit);
+  const rows = await dbx.many(`SELECT id, name, website FROM businesses
+    WHERE user_id = ? AND website IS NOT NULL AND email IS NULL AND enriched_at IS NULL LIMIT ?`, [userId, limit]);
   let found = 0;
   for (const b of rows) {
     const email = await findEmail(b.website);
-    db.prepare(`UPDATE businesses SET email = COALESCE(email, ?), enriched_at = datetime('now') WHERE id = ?`).run(email, b.id);
+    await dbx.run(`UPDATE businesses SET email = COALESCE(email, ?), enriched_at = datetime('now') WHERE id = ?`, [email, b.id]);
     if (email) found++;
     console.log(`  ${email ? 'found' : '-'} ${b.name}${email ? ' -> ' + email : ''}`);
   }

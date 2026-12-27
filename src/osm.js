@@ -116,7 +116,7 @@ async function discoverOSM({ only, state, city, userId, searchId, maxNew = Infin
       const b = toBusiness(el, { state: storeState, city: storeCity, cc });
       if (only?.length && !only.includes(b.category)) continue;
       if (inserted >= maxNew) { quotaReached = true; break; }
-      const r = upsertBusiness(b, userId, searchId);
+      const r = await upsertBusiness(b, userId, searchId);
       found++; if (r.inserted) inserted++; if (b.phone) withPhone++; if (b.email) withEmail++;
     }
     if (quotaReached) console.log('  Reached your free lead limit — upgrade to keep adding more.');
@@ -138,7 +138,7 @@ async function discoverOSM({ only, state, city, userId, searchId, maxNew = Infin
       const b = toBusiness(el, { state: loc.state.name, city: loc.city?.name });
       if (only?.length && !only.includes(b.category)) continue;
       if (inserted >= maxNew) { quotaReached = true; break; }
-      const r = upsertBusiness(b, userId, searchId);
+      const r = await upsertBusiness(b, userId, searchId);
       found++; n++;
       if (r.inserted) inserted++;
       if (b.phone) withPhone++;

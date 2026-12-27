@@ -10,8 +10,11 @@ const nextApp = next({ dev });
 const handle = nextApp.getRequestHandler();
 
 const { router, currentUser } = require('./src/api');
+const D = require('./src/db');
+const jobs = require('./src/jobs');
 
-nextApp.prepare().then(() => {
+Promise.all([nextApp.prepare(), D.init()]).then(() => {
+  jobs.startWorker().catch(e => console.error('job worker:', e.message)); // DB-backed background-job runner
   const app = express();
   app.set('trust proxy', 1);
   // rawBody kept for webhook signature checks
@@ -34,24 +37,24 @@ nextApp.prepare().then(() => {
 
   const path = require('path');
   // Landing: static marketing page for logged-out visitors; logged-in → dashboard
-  app.get('/', (req, res) => {
-    if (currentUser(req)) return res.redirect('/dashboard');
+  app.get('/', async (req, res) => {
+    if (await currentUser(req)) return res.redirect('/dashboard');
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(__dirname, 'public', 'landing.html'));
   });
 
   // Page protection for the app screens (the API is already gated inside the router)
   const needsLogin = ['/dashboard', '/settings', '/add'];
-  app.use((req, res, nextFn) => {
+  app.use(async (req, res, nextFn) => {
     const p = req.path;
     if (p === '/admin' || p.startsWith('/admin/')) {
-      const u = currentUser(req);
+      const u = await currentUser(req);
       if (!u) return res.redirect('/login');
       if (!u.is_admin) return res.redirect('/dashboard');
       return nextFn();
     }
     if (needsLogin.some(x => p === x || p.startsWith(x + '/'))) {
-      if (!currentUser(req)) return res.redirect('/login');
+      if (!(await currentUser(req))) return res.redirect('/login');
     }
     nextFn();
   });

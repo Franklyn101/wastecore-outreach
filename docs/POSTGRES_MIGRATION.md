@@ -1,6 +1,9 @@
 # Scaling NudgeLab: SQLite → Postgres + stateless process
 
-**Status:** plan / not started
+**Status:** Phases 1, 2 & 3 done on branch `postgres-migration` and **validated against a
+real Postgres 16** (async data layer + dual-backend `dbx.js`; DB-backed job queue + login
+throttle; `scripts/sqlite-to-pg.js` migration). Phase 0 provisioning done (Railway Postgres
+added). Only Phase 4 (cutover) remains — that's the production step you run when ready.
 **Goal:** remove the single-instance ceiling so NudgeLab can run 2+ app
 instances behind Railway and survive real concurrent load.
 
@@ -92,7 +95,15 @@ it's mechanical but it's the bulk of the effort.
 - [ ] Record current row counts (`users`, `businesses`, `messages`,
       `payments`, `searches`, `sessions`) for post-migration verification.
 
-### Phase 1 — Async data layer with a driver abstraction (the big one)
+### Phase 1 — Async data layer with a driver abstraction (the big one) — ✅ DONE (branch)
+Done on `postgres-migration`: `src/dbx.js` provides `one/many/run/exec/tx` over a SQLite
+backend (default) or a Postgres backend (`DATABASE_URL`). `db.js` is fully async and all
+callers (`api.js`, `campaign/places/osm/enrich/replies/csv`, `server.js`) await it. Schema
++ migrations run in `D.init()`, awaited at boot. Verified on a fresh DB and the 2000-user
+seed (auth, sessions, settings encryption, leads, quota, stats, admin, CSV, full HTTP
+round-trip). The checklist below records what was built; the Postgres backend's dialect
+edge-cases get their final pass in Phase 3 against a live DB.
+
 Introduce a tiny async query API and make **one** driver implement it, so the
 rest of the code never calls the driver directly.
 
@@ -125,7 +136,16 @@ module.exports = { one, many, run, tx, init };
 - [ ] Test the whole app on the **SQLite backend** of `dbx.js` first (fast,
       local), then against a throwaway Postgres.
 
-### Phase 2 — Externalize in-process state (required for >1 instance)
+### Phase 2 — Externalize in-process state (required for >1 instance) — ✅ DONE (branch)
+Done on `postgres-migration`: login throttle moved to a `login_attempts` table
+(`D.loginBlockedSeconds/noteLoginFail/clearLoginFail`); background jobs moved to a
+`job_queue` table with a polling worker in `src/jobs.js` (atomic claim via FOR UPDATE
+SKIP LOCKED on PG / a short tx on SQLite, per-user one-active-job via a unique partial
+index, a heartbeat lease with stale-job reclaim, and log streamed to the row). The HTTP
+layer just enqueues and reads. `send` jobs are never auto-reclaimed (no double-send).
+Verified on SQLite: enqueue/self-lock/run/complete, 5 users' jobs running concurrently,
+and the throttle. Original checklist below.
+
 - [ ] **Sessions:** already in the DB (`sessions` table) — good, nothing to do
       beyond confirming the query path is async.
 - [ ] **Login throttle** (`FAILS` map in `api.js`): move to a
@@ -150,7 +170,17 @@ module.exports = { one, many, run, tx, init };
 - [ ] **`ensureOwner()`**: keep, but make it safe under concurrent boots
       (`ON CONFLICT DO NOTHING` on the owner email).
 
-### Phase 3 — Data migration (one-time)
+### Phase 3 — Data migration (one-time) — ✅ DONE & TESTED (branch)
+`scripts/sqlite-to-pg.js` copies every table in FK order (meta first so the enc_key lands
+before anything needs it), preserves ids, bumps sequences, copies encrypted secrets
+verbatim, and verifies counts. Validated against a real Postgres 16: a realistic SQLite DB
+(users, settings with encrypted SMTP passwords, businesses, messages, a payment) migrated
+with matching counts; then the app ran on the migrated DB — logins worked, SMTP passwords
+decrypted (enc_key carried over), admin counts were right, and new inserts got fresh ids
+(no sequence collision). SQL-dialect edge cases (parameterized `datetime('now', ?)`
+intervals, `date()` comparisons, `IFNULL`, `SUM`) and the job worker's `FOR UPDATE SKIP
+LOCKED` were all exercised on real Postgres. Original checklist below.
+
 - [ ] Script `scripts/sqlite-to-pg.js`: open the SQLite file read-only, create
       the Postgres schema, copy each table in id order in batches, reset
       sequences (`setval`) to `max(id)+1`. Copy order respects FKs: `users`
@@ -161,17 +191,35 @@ module.exports = { one, many, run, tx, init };
 - [ ] Verify: row counts per table match Phase 0; spot-check a few users'
       leads/emails; confirm an admin login works against PG.
 
-### Phase 4 — Rollout & rollback
-- [ ] Deploy Phase 1+2 code with the **SQLite backend still active** (no
-      behavior change) → confirm green in prod.
-- [ ] Short maintenance window: stop the app, run `sqlite-to-pg.js`, set
-      `DATABASE_URL`, redeploy. App now on Postgres.
-- [ ] Bump Railway to **2 instances**; confirm sessions, throttle, and jobs
-      work across both (log in on one, verify on the other; start a job,
-      watch it run on a worker).
-- [ ] **Rollback:** keep the SQLite Volume untouched for a week. If Postgres
-      misbehaves, unset `DATABASE_URL` → app falls back to SQLite backend at
-      the last-migrated state (acceptable because the window was minutes).
+### Phase 4 — Rollout & rollback (the production cutover — run when ready)
+Prereqs: `SECRET_KEY` is set on the app service (so encrypted SMTP/IMAP passwords keep
+decrypting). Postgres is already provisioned.
+
+1. **Ship the code.** Merge `postgres-migration` → `main` (or deploy the branch). Because
+   `DATABASE_URL` is **not** yet on the app service, it still runs on SQLite — no behaviour
+   change. Confirm prod is green.
+2. **Migrate the data (brief window).** Open a shell on the running service
+   (`railway ssh`), then run the migration with the **internal** Postgres URL:
+   ```
+   DATABASE_URL="postgresql://postgres:PASSWORD@postgres.railway.internal:5432/railway" \
+   SQLITE_PATH=/data/outreach.db \
+   node scripts/sqlite-to-pg.js
+   ```
+   It prints per-table counts and a sqlite→pg verification. Do this when traffic is low;
+   any writes made *after* the copy and *before* step 3 won't carry over (fine for a
+   minutes-long window on a pre-scale app).
+3. **Flip to Postgres.** On the app service → **Variables**, add
+   `DATABASE_URL = ${{Postgres.DATABASE_URL}}` (reference variable). Redeploy. The app now
+   runs on Postgres.
+4. **Verify.** Log in, open the dashboard and `/admin`, start a search/send job and watch
+   it run. Confirm an existing user's SMTP settings still work (proves enc_key carried over).
+5. **Scale out.** Railway service → **Settings → Replicas** → set **2**. Confirm sessions,
+   the login throttle, and jobs work across both (log in via one, verify via the other;
+   start a job, see it claimed once).
+6. **Rollback (keep for ~1 week).** Leave the SQLite Volume untouched. If Postgres
+   misbehaves, **remove** `DATABASE_URL` from the app service and redeploy → it falls back
+   to SQLite at the pre-cutover state. After a week of healthy Postgres, you can detach the
+   Volume. Also rotate the Postgres password once (it was exposed in chat during setup).
 
 ---
 
