@@ -1,6 +1,7 @@
 # Scaling NudgeLab: SQLite → Postgres + stateless process
 
-**Status:** plan / not started
+**Status:** Phase 1 done on branch `postgres-migration` (async data layer + dual-backend
+`dbx.js`, tested on SQLite); Phases 0/2/3/4 pending.
 **Goal:** remove the single-instance ceiling so NudgeLab can run 2+ app
 instances behind Railway and survive real concurrent load.
 
@@ -92,7 +93,15 @@ it's mechanical but it's the bulk of the effort.
 - [ ] Record current row counts (`users`, `businesses`, `messages`,
       `payments`, `searches`, `sessions`) for post-migration verification.
 
-### Phase 1 — Async data layer with a driver abstraction (the big one)
+### Phase 1 — Async data layer with a driver abstraction (the big one) — ✅ DONE (branch)
+Done on `postgres-migration`: `src/dbx.js` provides `one/many/run/exec/tx` over a SQLite
+backend (default) or a Postgres backend (`DATABASE_URL`). `db.js` is fully async and all
+callers (`api.js`, `campaign/places/osm/enrich/replies/csv`, `server.js`) await it. Schema
++ migrations run in `D.init()`, awaited at boot. Verified on a fresh DB and the 2000-user
+seed (auth, sessions, settings encryption, leads, quota, stats, admin, CSV, full HTTP
+round-trip). The checklist below records what was built; the Postgres backend's dialect
+edge-cases get their final pass in Phase 3 against a live DB.
+
 Introduce a tiny async query API and make **one** driver implement it, so the
 rest of the code never calls the driver directly.
 

@@ -2,9 +2,10 @@
 // has emailed them back as "replied" — which stops further follow-ups.
 const { ImapFlow } = require('imapflow');
 const D = require('./db');
+const dbx = require('./dbx');
 
 async function checkReplies({ userId, days = 30, log = console.log }) {
-  const s = D.getImapConfig(userId);
+  const s = await D.getImapConfig(userId);
   if (!(s.imap_host && s.imap_user && s.imap_pass)) {
     throw new Error('Add your inbox (IMAP) details under Settings first.');
   }
@@ -18,7 +19,7 @@ async function checkReplies({ userId, days = 30, log = console.log }) {
   });
 
   // Build a lookup of this user's lead emails → business
-  const leads = D.db.prepare("SELECT id, name, lower(email) AS email, status FROM businesses WHERE user_id=? AND email IS NOT NULL").all(userId);
+  const leads = await dbx.many("SELECT id, name, lower(email) AS email, status FROM businesses WHERE user_id=? AND email IS NOT NULL", userId);
   const byEmail = new Map(leads.map(l => [l.email, l]));
   log(`Checking inbox for replies from ${leads.length} leads…`);
 
@@ -34,7 +35,7 @@ async function checkReplies({ userId, days = 30, log = console.log }) {
         if (!from) continue;
         const lead = byEmail.get(from);
         if (lead && lead.status !== 'replied' && lead.status !== 'customer') {
-          D.markReplied(userId, lead.id);
+          await D.markReplied(userId, lead.id);
           lead.status = 'replied'; // avoid double-counting within this run
           matched++;
           log(`Reply from ${from} -> ${lead.name}`);

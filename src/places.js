@@ -1,6 +1,7 @@
 // Finds businesses with the Google Places API (New) — Text Search.
 // Docs: https://developers.google.com/maps/documentation/places/web-service/text-search
-const { upsertBusiness, db } = require('./db');
+const { upsertBusiness } = require('./db');
+const dbx = require('./dbx');
 const { normalizeNG, isMobileNG, cleanPhone } = require('./phone');
 const CATEGORIES = require('./categories');
 const { resolveLocation, cityBox } = require('./locations');
@@ -24,27 +25,38 @@ const isDemo = () => String(process.env.GOOGLE_KEY_TYPE || '').toLowerCase() ===
 const dailyLimit = () => Number(process.env.GOOGLE_DAILY_LIMIT || (isDemo() ? 98 : 0)); // 0 = no daily cap
 const today = () => new Date().toISOString().slice(0, 10);
 const counterKey = () => `google_requests:${today()}`;
-function usedToday() {
-  return Number(db.prepare('SELECT value FROM meta WHERE key = ?').get(counterKey())?.value || 0);
+// Daily request count is cached in memory during a run so budget() can stay synchronous;
+// countRequest persists each increment and bumps the cache. usage() reads fresh from the DB.
+let _usedCache = { day: null, n: 0 };
+async function primeUsed() {
+  const key = counterKey();
+  const n = Number((await dbx.one('SELECT value FROM meta WHERE key = ?', key))?.value || 0);
+  _usedCache = { day: key, n };
+  return n;
 }
-function countRequest() {
-  db.prepare(`INSERT INTO meta (key, value) VALUES (?, '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`).run(counterKey());
+const usedNow = () => _usedCache.n; // sync read of the cached count (prime first)
+async function countRequest() {
+  const key = counterKey();
+  await dbx.run(`INSERT INTO meta (key, value) VALUES (?, '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`, key);
+  if (_usedCache.day !== key) _usedCache = { day: key, n: 0 };
+  _usedCache.n += 1;
 }
-function usage() {
+async function usage() {
   const limit = dailyLimit();
-  return { key_type: isDemo() ? 'demo' : 'standard', used_today: usedToday(), daily_limit: limit || null,
-    left_today: limit ? Math.max(0, limit - usedToday()) : null };
+  const used = await primeUsed();
+  return { key_type: isDemo() ? 'demo' : 'standard', used_today: used, daily_limit: limit || null,
+    left_today: limit ? Math.max(0, limit - used) : null };
 }
 
 class QuotaError extends Error {}
 
-// Remember finished searches per user so a re-run continues instead of repeating them
-db.exec(`CREATE TABLE IF NOT EXISTS google_done2 (user_id INTEGER, text TEXT, found INTEGER, done_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (user_id, text))`);
+// Remember finished searches per user so a re-run continues instead of repeating them.
+// (The google_done2 table is created in db.js init, alongside the rest of the schema.)
 const REDO_AFTER_DAYS = () => Number(process.env.GOOGLE_REDO_AFTER_DAYS || 30);
-const isDone = (userId, text) => !!db.prepare(`SELECT 1 FROM google_done2 WHERE user_id = ? AND text = ? AND done_at > datetime('now', ?)`).get(userId, text, `-${REDO_AFTER_DAYS()} days`);
-const markDone = (userId, text, found) => db.prepare(`INSERT INTO google_done2 (user_id, text, found) VALUES (?, ?, ?)
-  ON CONFLICT(user_id, text) DO UPDATE SET found = excluded.found, done_at = datetime('now')`).run(userId, text, found);
+const isDone = async (userId, text) => !!(await dbx.one(`SELECT 1 AS x FROM google_done2 WHERE user_id = ? AND text = ? AND done_at > datetime('now', ?)`, [userId, text, `-${REDO_AFTER_DAYS()} days`]));
+const markDone = (userId, text, found) => dbx.run(`INSERT INTO google_done2 (user_id, text, found) VALUES (?, ?, ?)
+  ON CONFLICT(user_id, text) DO UPDATE SET found = excluded.found, done_at = datetime('now')`, [userId, text, found]);
 
 async function searchText(query, pageToken, box, regionCode = 'NG') {
   const key = process.env.GOOGLE_PLACES_API_KEY;
@@ -58,7 +70,7 @@ async function searchText(query, pageToken, box, regionCode = 'NG') {
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': fields },
     body: JSON.stringify(body),
   });
-  countRequest();
+  await countRequest();
   if (res.ok) return res.json();
   const text = await res.text();
   if (res.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(text)) throw new QuotaError(text);
@@ -72,6 +84,7 @@ async function searchText(query, pageToken, box, regionCode = 'NG') {
 }
 
 async function discover({ only, state, city, userId, searchId, maxNew = Infinity, box, placeLabel, storeState, cc } = {}) {
+  await primeUsed(); // load today's request count into the cache budget() reads
   // Worldwide path: a geocoded place (any country)
   if (box) {
     const area = placeLabel || 'that area';
@@ -79,7 +92,7 @@ async function discover({ only, state, city, userId, searchId, maxNew = Infinity
     const maxRun = Number(process.env.GOOGLE_MAX_REQUESTS_PER_RUN || 300);
     const cats = Object.entries(CATEGORIES).filter(([c]) => !only || only.includes(c));
     let requests = 0, inserted = 0, seen = 0, withPhone = 0, quotaReached = false;
-    const budget = () => Math.min(maxRun - requests, limit ? limit - usedToday() : Infinity);
+    const budget = () => Math.min(maxRun - requests, limit ? limit - usedNow() : Infinity);
     const catLabel = only?.length ? only.map(c => c.replace(/_/g, ' ')).join(', ') : 'all business types';
     console.log(`  ${cats.length} Google searches for ${area} (${catLabel})${limit ? `, ${budget()} left today` : ''}`);
     try {
@@ -95,7 +108,7 @@ async function discover({ only, state, city, userId, searchId, maxNew = Infinity
           seen++;
           const phone = cleanPhone(p.internationalPhoneNumber || p.nationalPhoneNumber);
           if (phone) withPhone++;
-          const r = upsertBusiness({ place_id: p.id, name: p.displayName?.text || 'Unknown', category,
+          const r = await upsertBusiness({ place_id: p.id, name: p.displayName?.text || 'Unknown', category,
             address: p.formattedAddress, phone, whatsapp: null, website: p.websiteUri, rating: p.rating,
             state: storeState || cc || null, city: placeLabel || null }, userId, searchId);
           if (r.inserted) inserted++;
@@ -115,12 +128,12 @@ async function discover({ only, state, city, userId, searchId, maxNew = Infinity
   // Per-search safety cap, plus the daily cap (demo key: 100/day, shared across the platform's key)
   const maxRun = Number(process.env.GOOGLE_MAX_REQUESTS_PER_RUN || 300);
   const limit = dailyLimit();
-  const budget = () => Math.min(maxRun - requests, limit ? limit - usedToday() : Infinity);
+  const budget = () => Math.min(maxRun - requests, limit ? limit - usedNow() : Infinity);
   const maxPages = isDemo() ? 1 : 3;
   let requests = 0, inserted = 0, seen = 0, withPhone = 0, quotaReached = false;
 
   if (budget() <= 0) {
-    console.log(`  Today's Google limit is used up (${usedToday()}/${limit}). It resets tomorrow — use OpenStreetMap meanwhile.`);
+    console.log(`  Today's Google limit is used up (${usedNow()}/${limit}). It resets tomorrow — use OpenStreetMap meanwhile.`);
     return { area, seen, inserted, requests, stopped_at_limit: true };
   }
 
@@ -135,7 +148,7 @@ async function discover({ only, state, city, userId, searchId, maxNew = Infinity
   for (let r = 0; r < rounds; r++) for (const c of cities) for (const [category, qs] of cats) {
     if (!qs[r]) continue;
     const text = qs[r].replace('{place}', `${c.name}, ${loc.state.name}`);
-    if (isDone(userId, text)) { skipped++; continue; }
+    if (await isDone(userId, text)) { skipped++; continue; }
     plan.push({ c, category, text });
   }
   if (skipped) console.log(`  Skipping ${skipped} searches already done in the last ${REDO_AFTER_DAYS()} days`);
@@ -153,8 +166,8 @@ async function discover({ only, state, city, userId, searchId, maxNew = Infinity
       let pageToken, pages = 0, n = 0;
       do {
         if (budget() <= 0) {
-          const why = limit && usedToday() >= limit ? `today's limit of ${limit} Google requests` : `the per-search limit of ${maxRun}`;
-          console.log(`  Stopped at ${why}. Run the same search again ${limit && usedToday() >= limit ? 'tomorrow' : 'later'} — businesses already found are skipped automatically.`);
+          const why = limit && usedNow() >= limit ? `today's limit of ${limit} Google requests` : `the per-search limit of ${maxRun}`;
+          console.log(`  Stopped at ${why}. Run the same search again ${limit && usedNow() >= limit ? 'tomorrow' : 'later'} — businesses already found are skipped automatically.`);
           return { area, seen, inserted, with_phone: withPhone, requests, stopped_at_limit: true, remaining_searches: plan.length - plan.findIndex(x => x.text === text) };
         }
         const data = await searchText(text, pageToken, box);
@@ -165,7 +178,7 @@ async function discover({ only, state, city, userId, searchId, maxNew = Infinity
           const phone = normalizeNG(p.internationalPhoneNumber || p.nationalPhoneNumber);
           if (phone) withPhone++;
           if (inserted >= maxNew) { quotaReached = true; break; }
-          const r = upsertBusiness({
+          const r = await upsertBusiness({
             place_id: p.id, name: p.displayName?.text || 'Unknown', category,
             address: p.formattedAddress, phone, whatsapp: isMobileNG(phone) ? phone : null,
             website: p.websiteUri, rating: p.rating, state: loc.state.name, city: c.name,
@@ -176,7 +189,7 @@ async function discover({ only, state, city, userId, searchId, maxNew = Infinity
         pages++;
         await sleep(isDemo() ? 600 : 1500);
       } while (pageToken && pages < maxPages && !quotaReached);
-      markDone(userId, text, n);
+      await markDone(userId, text, n);
       console.log(`    ${category.padEnd(15)} "${text}" → ${n}`);
       if (quotaReached) { console.log('  Reached your free lead limit — upgrade to keep adding more.'); break; }
     }
