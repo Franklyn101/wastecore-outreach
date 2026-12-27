@@ -13,7 +13,21 @@ const { router, currentUser } = require('./src/api');
 const D = require('./src/db');
 const jobs = require('./src/jobs');
 
-Promise.all([nextApp.prepare(), D.init()]).then(() => {
+nextApp.prepare().then(async () => {
+  // Optional one-time SQLite -> Postgres migration (dashboard-friendly: set RUN_MIGRATION=once
+  // and DATABASE_URL in Railway, redeploy, then remove RUN_MIGRATION). Runs before D.init so
+  // the copied enc_key is in place before the key loader reads it. Fails the boot on error so
+  // a bad migration is visible rather than serving partial data.
+  if (process.env.RUN_MIGRATION && process.env.DATABASE_URL) {
+    try {
+      const r = await require('./src/migrate').migrateSqliteToPg({ force: process.env.RUN_MIGRATION === 'force' });
+      console.log('[migrate] result:', JSON.stringify(r));
+    } catch (e) {
+      console.error('[migrate] FAILED — not starting so the data stays consistent:', e.message);
+      process.exit(1);
+    }
+  }
+  await D.init();
   jobs.startWorker().catch(e => console.error('job worker:', e.message)); // DB-backed background-job runner
   const app = express();
   app.set('trust proxy', 1);
