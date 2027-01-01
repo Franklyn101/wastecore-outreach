@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, useCallback } from 'react';
-import TopBar from '../../components/TopBar';
+import AppShell from '../../components/AppShell';
 import Icon from '../../components/Icon';
 import { api, when } from '../../lib/api';
 import { toast } from '../../lib/toast';
@@ -217,16 +217,6 @@ export default function Dashboard() {
   }
   const cities = loc.states.find((s) => s.name === fstate)?.cities || [];
 
-  // stat cards
-  const sent = (ch) => (stats?.sent || []).filter((x) => x.channel === ch).reduce((a, x) => a + x.n, 0);
-  const st = (k) => (stats?.by_status?.find((x) => x.status === k) || {}).n || 0;
-  const cards = stats ? [
-    ['Businesses', stats.businesses], ['With email', stats.with_email], ['With phone', stats.with_phone],
-    ['Emails sent', sent('email'), `${stats.sent_today.email} today`],
-    ['Replied / interested', st('replied') + st('interested')],
-    ['Customers', st('customer')], ['Opted out', stats.opted_out],
-  ] : [];
-  const emailRows = (stats?.engagement || []).filter((r) => r.channel === 'email');
   const activeHist = hist.find((x) => x.id === active);
 
   const gbtn = (() => {
@@ -238,9 +228,7 @@ export default function Dashboard() {
   })();
 
   return (
-    <>
-      <TopBar active="dashboard" />
-      <main className="wrap" style={{ padding: '20px 24px' }}>
+    <AppShell active="dashboard" title="Leads">
         {/* notices */}
         {me?.verify_required && <div className="notice warn"><Icon name="warn" /> Please confirm your email to start sending. Check your inbox, or <a href="#" onClick={(e) => { e.preventDefault(); resendVerify(); }}>resend the link</a>.</div>}
         {me && !me.emailReady && <div className="notice"><Icon name="mail" /> Email isn&apos;t set up yet — <a href="/settings">add your email details</a> so you can send. You can still find and collect leads now.</div>}
@@ -254,31 +242,6 @@ export default function Dashboard() {
             </div>
           </div>
         )}
-
-        {/* stat cards */}
-        <div className="cards">
-          {cards.map(([l, v, sub]) => <div className="card" key={l}><small>{l}</small><b>{v}</b>{sub && <small>{sub}</small>}</div>)}
-        </div>
-
-        {/* storage banner */}
-        {health && !health.persistent && (
-          <div className="banner"><span className="t"><Icon name="warn" /> Your leads are not being saved permanently</span>{health.problem}
-            <br /><small>Fix: in Railway, attach a Volume at <code>/data</code>, then add <code>DB_PATH=/data/outreach.db</code>.</small></div>
-        )}
-
-        {/* engagement */}
-        <div className="tablewrap" style={{ marginBottom: 18 }}>
-          <table className="data">
-            <thead><tr><th>Channel</th><th>Sent</th><th>Delivered</th><th>Opened / read</th><th>Clicked</th></tr></thead>
-            <tbody>
-              {emailRows.length ? emailRows.map((r) => {
-                const pct = (a, b) => (b ? Math.round(a * 100 / b) + '%' : '—');
-                return <tr key={r.channel}><td><Icon name="mail" size={13} /> Email</td><td>{r.sent}</td><td><small>n/a</small></td>
-                  <td>{r.opened} <small>({pct(r.opened, r.sent)})</small></td><td>{r.clicked} <small>({pct(r.clicked, r.sent)})</small></td></tr>;
-              }) : <tr><td colSpan={5}><small>Nothing sent yet.</small></td></tr>}
-            </tbody>
-          </table>
-        </div>
 
         {/* find + send / activity */}
         <div className="panels">
@@ -444,7 +407,6 @@ export default function Dashboard() {
             <button className="btn ghost" onClick={loadMore}>Load more ({total - rows.length} left)</button>
           </div>
         )}
-      </main>
-    </>
+    </AppShell>
   );
 }

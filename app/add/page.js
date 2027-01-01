@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import TopBar from '../../components/TopBar';
+import AppShell from '../../components/AppShell';
 import Icon from '../../components/Icon';
 import { api } from '../../lib/api';
 
@@ -50,9 +50,8 @@ export default function AddPage() {
   }
 
   return (
-    <>
-      <TopBar active="add" />
-      <main className="wrap" style={{ maxWidth: 560, padding: '24px' }}>
+    <AppShell active="add" title="Quick add lead">
+      <div style={{ maxWidth: 560 }}>
         <h2 style={{ marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}><Icon name="plus" size={20} /> Quick add</h2>
         <p className="muted" style={{ marginTop: 0 }}>Add a business you found on the ground — handy on your phone.</p>
         <form onSubmit={submit} autoComplete="off">
@@ -92,7 +91,7 @@ export default function AddPage() {
           <button className="btn btn-primary" style={{ width: '100%', marginTop: 18, justifyContent: 'center', padding: '13px' }} type="submit">Save business</button>
           <div className={'msg ' + msg.cls} style={{ textAlign: 'center', marginTop: 12, minHeight: 22, fontWeight: 600 }}>{msg.text}</div>
         </form>
-      </main>
-    </>
+      </div>
+    </AppShell>
   );
 }
