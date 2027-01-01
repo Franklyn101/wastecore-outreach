@@ -6,6 +6,7 @@ import { api } from '../../lib/api';
 import { toast } from '../../lib/toast';
 
 const Ph = ({ children }) => <span style={{ background: 'var(--ink-3)', border: '1px solid var(--line)', borderRadius: 6, padding: '1px 6px', fontFamily: 'ui-monospace,monospace', fontSize: 12 }}>{children}</span>;
+const STATUS_WORD = { pass: 'OK', warn: 'Needs attention', fail: 'Missing', unknown: 'Unknown' };
 
 export default function SettingsPage() {
   const [s, setS] = useState({});
@@ -15,9 +16,13 @@ export default function SettingsPage() {
   const [preview, setPreview] = useState(null);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [learnBusy, setLearnBusy] = useState(false);
+  const [deliv, setDeliv] = useState(null);
+  const [delivBusy, setDelivBusy] = useState(false);
 
   useEffect(() => { api('/api/settings').then(setS).catch(() => {}); }, []);
   useEffect(() => { api('/api/me').then(d => setAiEnabled(!!d.ai_enabled)).catch(() => {}); }, []);
+  const loadDeliv = () => { setDelivBusy(true); api('/api/deliverability').then(setDeliv).catch(() => {}).finally(() => setDelivBusy(false)); };
+  useEffect(() => { loadDeliv(); }, []);
   const set = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const field = (k, props = {}) => <input value={s[k] || ''} onChange={set(k)} style={{ width: '100%' }} {...props} />;
 
@@ -107,6 +112,36 @@ export default function SettingsPage() {
             </div>
             <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Send cold email from a subdomain or a dedicated address, not your main inbox, and set up SPF/DKIM so it doesn&apos;t go to spam.</div>
             <p style={{ marginTop: 12 }}><button type="button" className="btn btn-ghost btn-sm" onClick={testSmtp}>Test connection</button> <span className={testMsg.cls} style={{ fontWeight: 600, marginLeft: 8 }}>{testMsg.text}</span></p>
+          </div>
+
+          <div className="panel" style={{ marginBottom: 18 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <h2 style={{ fontSize: 16 }}>Deliverability{deliv?.domain && <span className="muted" style={{ fontSize: 13, fontWeight: 400 }}> — {deliv.domain}</span>}</h2>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={loadDeliv} disabled={delivBusy}>{delivBusy ? 'Checking…' : 'Re-check'}</button>
+            </div>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>These DNS records decide whether your cold emails reach the inbox or land in spam.</p>
+            {!deliv ? <p className="muted">Checking…</p> : !deliv.configured ? (
+              <p className="muted" style={{ marginTop: 8 }}>Add your sending email under “Your email account” above and Save, then re-check.</p>
+            ) : deliv.error ? (
+              <p className="err" style={{ marginTop: 8 }}>Couldn’t run the check: {deliv.error}</p>
+            ) : (
+              <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+                {[['SPF', deliv.checks.spf], ['DKIM', deliv.checks.dkim], ['DMARC', deliv.checks.dmarc], ['MX (can receive replies)', deliv.checks.mx]].map(([lbl, c]) => (
+                  <div key={lbl} style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                    <span className={'dot dot-' + c.status} />
+                    <div style={{ minWidth: 0 }}>
+                      <b style={{ color: 'var(--white)' }}>{lbl}</b> <span className="muted" style={{ fontSize: 12 }}>· {STATUS_WORD[c.status]}</span>
+                      <div className="muted" style={{ fontSize: 12.5 }}>{c.note}</div>
+                      {c.record && <div style={{ fontFamily: 'ui-monospace,monospace', fontSize: 11.5, color: 'var(--dim)', wordBreak: 'break-all', marginTop: 2 }}>{c.record}</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 18, marginTop: 14, flexWrap: 'wrap', fontSize: 13 }}>
+              <span><span className={'dot dot-' + (deliv?.emailReady ? 'pass' : 'fail')} style={{ marginRight: 6 }} /> Sending (SMTP) {deliv?.emailReady ? 'ready' : 'not set up'}</span>
+              <span><span className={'dot dot-' + (deliv?.imapReady ? 'pass' : 'warn')} style={{ marginRight: 6 }} /> Reply detection (IMAP) {deliv?.imapReady ? 'ready' : 'optional — off'}</span>
+            </div>
           </div>
 
           <div className="panel" style={{ marginBottom: 18 }}>

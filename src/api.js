@@ -410,6 +410,18 @@ router.delete('/api/searches/:id', async (req, res) => {
 });
 router.get('/api/health', async (req, res) => res.json(await D.storageInfo()));
 
+// Deliverability: check the sending domain's SPF/DKIM/DMARC/MX + inbox readiness.
+router.get('/api/deliverability', async (req, res) => {
+  const s = await D.getSettings(req.user.id);
+  const [emailReady, imapReady] = [await D.emailReady(req.user.id), await D.imapReady(req.user.id)];
+  const from = s.email_from || s.smtp_user || '';
+  const m = String(from).match(/@([^@>\s]+)/);
+  if (!m) return res.json({ configured: false, emailReady, imapReady });
+  const domain = m[1].toLowerCase();
+  try { res.json({ configured: true, domain, checks: await require('./deliverability').checkDomain(domain), emailReady, imapReady }); }
+  catch (e) { res.json({ configured: true, domain, error: e.message, emailReady, imapReady }); }
+});
+
 // Replies inbox: every lead that has emailed back, newest first, with the last email we sent them.
 router.get('/api/inbox', async (req, res) => {
   const rows = await dbx.many(`SELECT id, name, email, status, reply_subject, replied_at, city, state, website
