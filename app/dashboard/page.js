@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import AppShell from '../../components/AppShell';
+import Onboarding from '../../components/Onboarding';
 import Icon from '../../components/Icon';
 import { api, when } from '../../lib/api';
 import { toast } from '../../lib/toast';
@@ -229,6 +230,10 @@ export default function Dashboard() {
 
   return (
     <AppShell active="dashboard" title="Leads">
+        <Onboarding
+          onFind={() => document.querySelector('.panels')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          onSend={() => document.querySelector('#send')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+        />
         {/* notices */}
         {me?.verify_required && <div className="notice warn"><Icon name="warn" /> Please confirm your email to start sending. Check your inbox, or <a href="#" onClick={(e) => { e.preventDefault(); resendVerify(); }}>resend the link</a>.</div>}
         {me && !me.emailReady && <div className="notice"><Icon name="mail" /> Email isn&apos;t set up yet — <a href="/settings">add your email details</a> so you can send. You can still find and collect leads now.</div>}
@@ -296,7 +301,7 @@ export default function Dashboard() {
               <small className="muted">Columns: name, category, state, city, phone, email, website, address</small>
             </div>
 
-            <h3 className="mt">2 · Send cold emails</h3>
+            <h3 className="mt" id="send">2 · Send cold emails</h3>
             <div className="row mb">
               <select value={sarea} onChange={(e) => setSarea(e.target.value)} title="Which businesses to email">
                 <option value="">All areas</option>

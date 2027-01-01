@@ -410,6 +410,18 @@ router.delete('/api/searches/:id', async (req, res) => {
 });
 router.get('/api/health', async (req, res) => res.json(await D.storageInfo()));
 
+// Onboarding: which activation steps are done (fast — no DNS).
+router.get('/api/onboarding', async (req, res) => {
+  const id = req.user.id;
+  const s = await D.getSettings(id);
+  const [emailReady, leads, sent] = await Promise.all([
+    D.emailReady(id),
+    dbx.one('SELECT COUNT(*) n FROM businesses WHERE user_id = ?', id).then((r) => r.n > 0),
+    dbx.one("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel='email' AND status='sent'", id).then((r) => r.n > 0),
+  ]);
+  res.json({ email: emailReady, leads, message: !!(s.offer && String(s.offer).trim()), sent });
+});
+
 // Deliverability: check the sending domain's SPF/DKIM/DMARC/MX + inbox readiness.
 router.get('/api/deliverability', async (req, res) => {
   const s = await D.getSettings(req.user.id);

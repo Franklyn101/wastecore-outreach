@@ -203,3 +203,20 @@ details.hist>summary{padding:12px 16px;cursor:pointer;font-weight:600;color:var(
 /* status dots (deliverability + readiness) */
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none;margin-top:5px;background:var(--dim)}
 .dot-pass{background:var(--ok)} .dot-warn{background:var(--yellow)} .dot-fail{background:var(--red)} .dot-unknown{background:var(--dim)}
+
+/* ---------------- Onboarding checklist ---------------- */
+.onb{background:var(--ink-2);border:1px solid var(--line-2);border-radius:14px;padding:16px 18px;margin-bottom:18px}
+.onb-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px}
+.onb-head h3{font-size:16px}
+.onb-head .muted{font-size:13px}
+.onb-x{background:none;border:0;color:var(--dim);cursor:pointer;padding:4px;border-radius:7px;display:inline-flex}
+.onb-x:hover{color:var(--white);background:var(--ink-3)}
+.onb-steps{display:grid;gap:8px}
+.onb-step{display:flex;align-items:center;gap:12px;background:var(--ink-3);border:1px solid var(--line);border-radius:10px;padding:11px 13px}
+.onb-step.done{opacity:.62}
+.onb-step.done .onb-body b{text-decoration:line-through;text-decoration-color:var(--dim)}
+.onb-check{width:20px;height:20px;border-radius:50%;flex:none;border:2px solid var(--line-2);display:grid;place-items:center;color:var(--ink)}
+.onb-step.done .onb-check{background:var(--ok);border-color:var(--ok)}
+.onb-body{flex:1;min-width:0}
+.onb-body b{color:var(--white);font-size:14px}
+.onb-body .muted{font-size:12.5px;display:block;margin-top:1px}
