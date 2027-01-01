@@ -156,7 +156,7 @@ export default function Dashboard() {
     setTimeout(() => document.getElementById('leads')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   }
   async function removeSearch(id) {
-    if (!confirm('Remove this search from history? The businesses it found stay in your leads.')) return;
+    if (!(await toast.confirm({ message: 'Remove this search from history? The businesses it found stay in your leads.', confirmLabel: 'Remove' }))) return;
     await api('/api/searches/' + id, { method: 'DELETE' });
     if (active === id) setActive(null);
     loadHistory().then(load);
@@ -173,13 +173,6 @@ export default function Dashboard() {
   async function job(name, body) {
     try { await api('/api/jobs/' + name, { method: 'POST', body: JSON.stringify(body) }); poll(); }
     catch (e) { toast.error(e.message); }
-  }
-  function send() {
-    if (live && me && !me.emailReady) { toast.error('Add your email details under Settings before sending.'); window.location.href = '/settings'; return; }
-    if (live && !confirm('Send real emails now?')) return;
-    const [st = '', ci = ''] = (sarea || '').split('|');
-    if (live && !st && !confirm('This will email businesses in ALL areas. Continue?')) return;
-    job('send', { state: st, city: ci, step, limit: slimit || undefined, only: [...selCats], live });
   }
   async function patch(id, body) { await api('/api/businesses/' + id, { method: 'PATCH', body: JSON.stringify(body) }); loadStats(); }
   async function saveContact(id, field, value, el) {
@@ -408,7 +401,7 @@ export default function Dashboard() {
                     <td>{b.opted_out ? <span className="opt">opted out</span> : (
                       <>
                         <select className={'statusSel st-' + b.status} value={b.status} onChange={(e) => patch(b.id, { status: e.target.value }).then(load)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
-                        <br /><a href="#" className="opt" onClick={(e) => { e.preventDefault(); if (confirm(`Opt out ${b.name}?`)) patch(b.id, { opted_out: 1 }).then(load); }}>opt out</a>
+                        <br /><a href="#" className="opt" onClick={async (e) => { e.preventDefault(); if (await toast.confirm({ message: `Opt out ${b.name}? They won't be contacted again.`, confirmLabel: 'Opt out' })) patch(b.id, { opted_out: 1 }).then(load); }}>opt out</a>
                       </>
                     )}</td>
                     <td><input className="input" defaultValue={b.notes || ''} onBlur={(e) => patch(b.id, { notes: e.target.value })} style={{ width: 160 }} /></td>

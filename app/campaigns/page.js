@@ -43,12 +43,12 @@ export default function Campaigns() {
     } catch (err) { toast.error(err.message || 'Could not create'); }
   }
   async function patch(id, body) { await api('/api/campaigns/' + id, { method: 'PATCH', body: JSON.stringify(body) }); load(); }
-  async function remove(c) { if (!confirm(`Delete “${c.name}”? Sent history stays on your leads.`)) return; await api('/api/campaigns/' + c.id, { method: 'DELETE' }); load(); }
-  function rename(c) { const n = prompt('Rename campaign', c.name); if (n && n.trim()) patch(c.id, { name: n.trim() }); }
+  async function remove(c) { if (!(await toast.confirm({ message: `Delete “${c.name}”? Sent history stays on your leads.`, confirmLabel: 'Delete', danger: true }))) return; await api('/api/campaigns/' + c.id, { method: 'DELETE' }); load(); }
+  async function rename(c) { const n = await toast.prompt({ message: 'Rename campaign', defaultValue: c.name, confirmLabel: 'Rename' }); if (n && n.trim()) patch(c.id, { name: n.trim() }); }
 
   async function run(c, step, live) {
     if (live && me && !me.emailReady) { toast.error('Connect your email under Settings first.'); return; }
-    if (live && !confirm(`Send ${step === 2 ? 'follow-ups' : 'the first email'} for real to “${c.name}”?`)) return;
+    if (live && !(await toast.confirm({ message: `Send ${step === 2 ? 'follow-ups' : 'the first email'} for real to “${c.name}”?`, confirmLabel: 'Send for real' }))) return;
     const [state, city] = (c.area || '').split('|');
     try {
       await api('/api/jobs/send', { method: 'POST', body: JSON.stringify({ campaignId: c.id, step, live, state: state || undefined, city: city || undefined, only: c.category ? [c.category] : undefined }) });
