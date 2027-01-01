@@ -44,8 +44,12 @@ export default function Dashboard() {
 
   // find panel
   const [place, setPlace] = useState('');
+  const [fcountry, setFcountry] = useState('NG');
   const [fstate, setFstate] = useState('');
   const [fcity, setFcity] = useState('');
+  const [countries, setCountries] = useState([]);
+  const [gstates, setGstates] = useState([]);
+  const [gcities, setGcities] = useState([]);
   const [selCats, setSelCats] = useState(() => new Set());
   // send panel
   const [sarea, setSarea] = useState('');
@@ -80,7 +84,8 @@ export default function Dashboard() {
   const loadLocations = useCallback(async () => {
     const d = await api('/api/locations'); setLoc(d);
     const saved = ls.get('wc_loc', {});
-    setFstate((cur) => cur || saved.state || d.default || 'Bayelsa');
+    if (saved.country) setFcountry((cur) => cur || saved.country);
+    setFstate((cur) => cur || saved.state || '');
     setFcity((cur) => cur || saved.city || '');
     return d;
   }, []);
@@ -160,7 +165,10 @@ export default function Dashboard() {
   const toggleCat = (c) => setSelCats((s) => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n; });
   function findLoc() {
     if (place.trim()) return { place: place.trim() };
-    const l = { state: fstate, city: fcity }; ls.set('wc_loc', l); return l;
+    const countryName = countries.find((c) => c.iso === fcountry)?.name || '';
+    const parts = [fcity, fstate, countryName].filter(Boolean);
+    const l = { country: fcountry, state: fstate, city: fcity }; ls.set('wc_loc', l);
+    return { place: parts.join(', ') }; // route the picker through worldwide geocoding
   }
   async function job(name, body) {
     try { await api('/api/jobs/' + name, { method: 'POST', body: JSON.stringify(body) }); poll(); }
@@ -216,7 +224,14 @@ export default function Dashboard() {
     areaOpts.push([st, `${st} (${list.reduce((a, r) => a + r.n, 0)})`]);
     for (const r of list) if (r.city) areaOpts.push([`${st}|${r.city}`, `   ${st} › ${r.city} (${r.n})`]);
   }
-  const cities = loc.states.find((s) => s.name === fstate)?.cities || [];
+  // worldwide country/state/city lists for the search picker
+  useEffect(() => { api('/api/geo/countries').then(setCountries).catch(() => {}); }, []);
+  useEffect(() => { if (!fcountry) return; setGcities([]); api('/api/geo/states?country=' + fcountry).then(setGstates).catch(() => {}); }, [fcountry]);
+  useEffect(() => {
+    const st = gstates.find((s) => s.name === fstate);
+    if (!fcountry || !st) { setGcities([]); return; }
+    api('/api/geo/cities?country=' + fcountry + '&state=' + st.iso).then(setGcities).catch(() => {});
+  }, [fstate, gstates, fcountry]);
 
   const activeHist = hist.find((x) => x.id === active);
 
@@ -272,16 +287,20 @@ export default function Dashboard() {
               </div>
             )}
             <div className="row mb">
-              <input placeholder="Search any location — e.g. Accra, Ghana" style={{ flex: 1, minWidth: 220 }} value={place} onChange={(e) => setPlace(e.target.value)} />
+              <input placeholder="Type any place — e.g. Accra, Ghana" style={{ flex: 1, minWidth: 220 }} value={place} onChange={(e) => setPlace(e.target.value)} />
             </div>
             <div className="row mb" style={{ opacity: place.trim() ? 0.4 : 1 }}>
-              <small className="muted">or pick in Nigeria:</small>
-              <select value={fstate} onChange={(e) => { setFstate(e.target.value); setFcity(''); }}>
-                {loc.states.map((s) => <option key={s.name}>{s.name}</option>)}
+              <small className="muted">or pick a place:</small>
+              <select value={fcountry} onChange={(e) => { setFcountry(e.target.value); setFstate(''); setFcity(''); }} title="Country">
+                {countries.map((c) => <option key={c.iso} value={c.iso}>{c.name}</option>)}
               </select>
-              <select value={fcity} onChange={(e) => setFcity(e.target.value)}>
-                <option value="">Whole state</option>
-                {cities.map((c) => <option key={c}>{c}</option>)}
+              <select value={fstate} onChange={(e) => { setFstate(e.target.value); setFcity(''); }} title="State / region">
+                <option value="">Whole country</option>
+                {gstates.map((s) => <option key={s.iso} value={s.name}>{s.name}</option>)}
+              </select>
+              <select value={fcity} onChange={(e) => setFcity(e.target.value)} disabled={!fstate} title="City">
+                <option value="">{fstate ? 'Whole state/region' : 'Pick a state first'}</option>
+                {gcities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
               </select>
             </div>
             <div className="row mb chips">

@@ -380,6 +380,11 @@ router.post('/api/import', express.text({ type: '*/*', limit: '5mb' }), async (r
     res.json({ ...r, search_id: sid });
   } catch (e) { await D.finishSearch(sid, { error: e.message }); res.status(400).json({ error: e.message }); }
 });
+// Worldwide country / state / city lists (for the search picker)
+router.get('/api/geo/countries', (req, res) => res.json(require('country-state-city').Country.getAllCountries().map((c) => ({ name: c.name, iso: c.isoCode }))));
+router.get('/api/geo/states', (req, res) => res.json(require('country-state-city').State.getStatesOfCountry(String(req.query.country || '')).map((s) => ({ name: s.name, iso: s.isoCode }))));
+router.get('/api/geo/cities', (req, res) => res.json(require('country-state-city').City.getCitiesOfState(String(req.query.country || ''), String(req.query.state || '')).map((c) => ({ name: c.name }))));
+
 router.get('/api/locations', async (req, res) => res.json({
   default: findState(process.env.DEFAULT_STATE || 'Lagos')?.name,
   states: STATES.map(s => ({ name: s.name, cities: s.cities.map(c => c.name) })),
