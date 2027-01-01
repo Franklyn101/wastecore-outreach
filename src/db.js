@@ -709,10 +709,21 @@ async function ensureOwner() {
   } catch (e) { console.error('ensureOwner:', e.message); }
 }
 
+// Postgres can't add columns via CREATE TABLE IF NOT EXISTS, so back-fill new columns on
+// existing tables with ADD COLUMN IF NOT EXISTS (keep this list in sync with schema changes).
+async function ensureColsPg() {
+  const alters = [
+    'ALTER TABLE businesses ADD COLUMN IF NOT EXISTS reply_subject TEXT',
+    'ALTER TABLE messages ADD COLUMN IF NOT EXISTS campaign_id BIGINT',
+  ];
+  for (const a of alters) { try { await dbx.exec(a); } catch (e) { console.error('pg alter:', e.message); } }
+}
+
 // Create tables/indexes for the active backend (used by init and the migration script).
 async function ensureSchema() {
   await dbx.exec(dbx.backend === 'pg' ? PG_SCHEMA : SQLITE_SCHEMA);
   if (dbx.backend === 'sqlite') await ensureColsSqlite();
+  else await ensureColsPg();
 }
 
 let ready = null;
