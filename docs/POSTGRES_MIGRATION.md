@@ -195,6 +195,21 @@ LOCKED` were all exercised on real Postgres. Original checklist below.
 Prereqs: `SECRET_KEY` is set on the app service (so encrypted SMTP/IMAP passwords keep
 decrypting). Postgres is already provisioned.
 
+**Easiest path — all in the Railway dashboard, no terminal:**
+1. Merge `postgres-migration` → `main` and let it deploy (still SQLite, so no change yet).
+2. App service → **Variables** → add `DATABASE_URL = ${{Postgres.DATABASE_URL}}` **and**
+   `RUN_MIGRATION = once`. Save → Railway redeploys.
+3. On boot the app copies all SQLite data into Postgres (watch the deploy logs for
+   `[migrate] … done — … counts verified`), then starts running on Postgres.
+4. **Remove the `RUN_MIGRATION` variable** (keep `DATABASE_URL`). Done — you're on Postgres.
+   If migration ever fails it stops the boot (logs say why) instead of serving partial data;
+   it's also safe to leave `RUN_MIGRATION` set — a marker row makes repeat boots skip it.
+5. Verify (log in, `/admin`, run a job), then App service → **Settings → Replicas = 2**.
+6. Rollback within the first week: remove `DATABASE_URL`, redeploy → back on SQLite.
+
+**CLI alternative** (same copy, run by hand) is below.
+
+
 1. **Ship the code.** Merge `postgres-migration` → `main` (or deploy the branch). Because
    `DATABASE_URL` is **not** yet on the app service, it still runs on SQLite — no behaviour
    change. Confirm prod is green.
