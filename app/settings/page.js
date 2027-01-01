@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import TopBar from '../../components/TopBar';
+import AppShell from '../../components/AppShell';
 import Icon from '../../components/Icon';
 import { api } from '../../lib/api';
 import { toast } from '../../lib/toast';
@@ -67,9 +67,8 @@ export default function SettingsPage() {
   }
 
   return (
-    <>
-      <TopBar active="settings" />
-      <main className="wrap" style={{ maxWidth: 780, padding: '24px' }}>
+    <AppShell active="settings" title="Settings">
+      <div style={{ maxWidth: 780 }}>
         <form onSubmit={save}>
           <div className="panel" style={{ marginBottom: 18 }}>
             <h2 style={{ fontSize: 16 }}>Your identity</h2>
@@ -165,7 +164,7 @@ export default function SettingsPage() {
           <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Permanently deletes your account, all your leads, searches, messages and settings. This cannot be undone.</p>
           <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--red)', borderColor: 'var(--red)' }} onClick={delAccount}>Delete my account</button>
         </div>
-      </main>
-    </>
+      </div>
+    </AppShell>
   );
 }

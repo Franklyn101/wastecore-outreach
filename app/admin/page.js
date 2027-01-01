@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, useCallback } from 'react';
-import TopBar from '../../components/TopBar';
+import AppShell from '../../components/AppShell';
 import Icon from '../../components/Icon';
 import { api, when } from '../../lib/api';
 import { toast } from '../../lib/toast';
@@ -79,9 +79,7 @@ export default function AdminPage() {
   const conv = growth && growth.users ? Math.round(growth.pro * 100 / growth.users) : 0;
 
   return (
-    <>
-      <TopBar active="admin" />
-      <main className="wrap" style={{ padding: '24px' }}>
+    <AppShell active="admin" title="Admin">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h2><Icon name="admin" size={20} /> Admin</h2>
           <div className="row">
@@ -172,8 +170,6 @@ export default function AdminPage() {
             </table>
           </div>
         </details>
-      </main>
-
       {/* Detail drawer */}
       {sel && (
         <div onClick={() => setSel(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', zIndex: 50, display: 'flex', justifyContent: 'flex-end' }}>
@@ -234,6 +230,6 @@ export default function AdminPage() {
           </div>
         </div>
       )}
-    </>
+    </AppShell>
   );
 }
