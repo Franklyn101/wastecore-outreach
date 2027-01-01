@@ -73,7 +73,7 @@ const HANDLERS = {
   send: (userId, b, log) => require('./campaign').run({
     userId, step: Number(b.step) || 1, limit: b.limit ? Number(b.limit) : undefined,
     categories: b.only?.length ? b.only : undefined, state: b.state || undefined, city: b.city || undefined,
-    dryRun: b.live !== true, log,
+    campaignId: b.campaignId || null, dryRun: b.live !== true, log,
   }),
   replies: (userId, b, log) => require('./replies').checkReplies({ userId, days: Number(b.days) || 30, log }),
 };

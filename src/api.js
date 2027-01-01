@@ -410,6 +410,20 @@ router.delete('/api/searches/:id', async (req, res) => {
 });
 router.get('/api/health', async (req, res) => res.json(await D.storageInfo()));
 
+// Campaigns
+router.get('/api/campaigns', async (req, res) => res.json(await D.listCampaigns(req.user.id)));
+router.post('/api/campaigns', async (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Give your campaign a name' });
+  res.json(await D.createCampaign(req.user.id, { name, area: req.body?.area, category: req.body?.category }));
+});
+router.patch('/api/campaigns/:id', async (req, res) => {
+  if (!(await D.getCampaign(req.user.id, Number(req.params.id)))) return res.status(404).json({ error: 'Not found' });
+  await D.updateCampaign(req.user.id, Number(req.params.id), req.body || {});
+  res.json({ ok: true });
+});
+router.delete('/api/campaigns/:id', async (req, res) => { await D.deleteCampaign(req.user.id, Number(req.params.id)); res.json({ ok: true }); });
+
 // Onboarding: which activation steps are done (fast — no DNS).
 router.get('/api/onboarding', async (req, res) => {
   const id = req.user.id;

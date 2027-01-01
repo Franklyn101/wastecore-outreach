@@ -260,6 +260,34 @@ async function finishSearch(id, { error } = {}) {
 const token = () => crypto.randomBytes(12).toString('hex');
 const shortToken = () => crypto.randomBytes(5).toString('base64url');
 
+// ---------------- Campaigns ----------------
+const getCampaign = (userId, id) => dbx.one('SELECT * FROM campaigns WHERE id = ? AND user_id = ?', [id, userId]);
+async function createCampaign(userId, { name, area, category } = {}) {
+  const r = await dbx.one('INSERT INTO campaigns (user_id, name, area, category) VALUES (?, ?, ?, ?) RETURNING id',
+    [userId, String(name || 'Untitled campaign').slice(0, 120), area || null, category || null]);
+  return getCampaign(userId, Number(r.id));
+}
+async function listCampaigns(userId) {
+  const rows = await dbx.many('SELECT * FROM campaigns WHERE user_id = ? ORDER BY id DESC', userId);
+  for (const c of rows) {
+    const m = await dbx.one(`SELECT
+        SUM(CASE WHEN status='sent' THEN 1 ELSE 0 END) AS sent,
+        SUM(CASE WHEN opened_at IS NOT NULL THEN 1 ELSE 0 END) AS opened,
+        SUM(CASE WHEN clicked_at IS NOT NULL THEN 1 ELSE 0 END) AS clicked
+      FROM messages WHERE campaign_id = ?`, c.id);
+    const rep = await dbx.one('SELECT COUNT(DISTINCT b.id) AS n FROM messages msg JOIN businesses b ON b.id = msg.business_id WHERE msg.campaign_id = ? AND b.replied_at IS NOT NULL', c.id);
+    c.stats = { sent: m?.sent || 0, opened: m?.opened || 0, clicked: m?.clicked || 0, replied: rep?.n || 0 };
+  }
+  return rows;
+}
+async function updateCampaign(userId, id, fields = {}) {
+  const allowed = ['name', 'status', 'area', 'category'];
+  const sets = Object.keys(fields).filter((k) => allowed.includes(k));
+  if (!sets.length) return;
+  await dbx.run(`UPDATE campaigns SET ${sets.map((k) => k + ' = ?').join(', ')} WHERE id = ? AND user_id = ?`, [...sets.map((k) => fields[k]), id, userId]);
+}
+const deleteCampaign = (userId, id) => dbx.run('DELETE FROM campaigns WHERE id = ? AND user_id = ?', [id, userId]);
+
 // ---------------- Businesses ----------------
 async function upsertBusiness(b, userId, searchId) {
   const ns = b.place_id ? `u${userId}|${b.place_id}` : null;
@@ -302,9 +330,9 @@ async function optOut({ id, token: t, email, phone, userId }) {
 const sentToday = async (userId, channel) =>
   (await dbx.one("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel = ? AND status = 'sent' AND date(sent_at) = date('now')", [userId, channel])).n;
 async function logMessage(m) {
-  await dbx.run(`INSERT INTO messages (user_id, business_id, channel, step, to_address, status, provider_id, error, track_token)
-    VALUES (@user_id, @business_id, @channel, @step, @to_address, @status, @provider_id, @error, @track_token)`,
-    { provider_id: null, error: null, step: 1, track_token: null, ...m });
+  await dbx.run(`INSERT INTO messages (user_id, business_id, channel, step, to_address, status, provider_id, error, track_token, campaign_id)
+    VALUES (@user_id, @business_id, @channel, @step, @to_address, @status, @provider_id, @error, @track_token, @campaign_id)`,
+    { provider_id: null, error: null, step: 1, track_token: null, campaign_id: null, ...m });
   if (m.status === 'sent') await dbx.run("UPDATE businesses SET status = 'contacted' WHERE id = ? AND status = 'new'", m.business_id);
 }
 
@@ -517,7 +545,7 @@ CREATE TABLE IF NOT EXISTS messages (
   business_id INTEGER REFERENCES businesses(id) ON DELETE CASCADE, channel TEXT, step INTEGER DEFAULT 1,
   to_address TEXT, status TEXT, provider_id TEXT, error TEXT, track_token TEXT, delivered_at TEXT,
   opened_at TEXT, open_count INTEGER DEFAULT 0, clicked_at TEXT, click_count INTEGER DEFAULT 0,
-  delivery_status TEXT, sent_at TEXT DEFAULT (datetime('now')));
+  delivery_status TEXT, campaign_id INTEGER, sent_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS searches (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
   source TEXT, state TEXT, city TEXT, categories TEXT, label TEXT, found INTEGER DEFAULT 0,
@@ -527,6 +555,10 @@ CREATE TABLE IF NOT EXISTS search_results (
   search_id INTEGER REFERENCES searches(id) ON DELETE CASCADE,
   business_id INTEGER REFERENCES businesses(id) ON DELETE CASCADE, is_new INTEGER DEFAULT 0,
   PRIMARY KEY (search_id, business_id));
+CREATE TABLE IF NOT EXISTS campaigns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, status TEXT DEFAULT 'active', area TEXT, category TEXT,
+  created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('created_at', datetime('now'));
 CREATE TABLE IF NOT EXISTS google_done2 (user_id INTEGER, text TEXT, found INTEGER, done_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (user_id, text));
@@ -583,7 +615,7 @@ CREATE TABLE IF NOT EXISTS messages (
   business_id BIGINT REFERENCES businesses(id) ON DELETE CASCADE, channel TEXT, step INTEGER DEFAULT 1,
   to_address TEXT, status TEXT, provider_id TEXT, error TEXT, track_token TEXT, delivered_at TIMESTAMPTZ,
   opened_at TIMESTAMPTZ, open_count INTEGER DEFAULT 0, clicked_at TIMESTAMPTZ, click_count INTEGER DEFAULT 0,
-  delivery_status TEXT, sent_at TIMESTAMPTZ DEFAULT now());
+  delivery_status TEXT, campaign_id BIGINT, sent_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS searches (
   id BIGSERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
   source TEXT, state TEXT, city TEXT, categories TEXT, label TEXT, found INTEGER DEFAULT 0,
@@ -593,6 +625,10 @@ CREATE TABLE IF NOT EXISTS search_results (
   search_id BIGINT REFERENCES searches(id) ON DELETE CASCADE,
   business_id BIGINT REFERENCES businesses(id) ON DELETE CASCADE, is_new INTEGER DEFAULT 0,
   PRIMARY KEY (search_id, business_id));
+CREATE TABLE IF NOT EXISTS campaigns (
+  id BIGSERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, status TEXT DEFAULT 'active', area TEXT, category TEXT,
+  created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 INSERT INTO meta (key, value) VALUES ('created_at', now()) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS google_done2 (user_id BIGINT, text TEXT, found INTEGER, done_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (user_id, text));
@@ -622,7 +658,7 @@ async function ensureColsSqlite() {
   const ensure = (table, cols) => { if (!tableExists(table)) return; for (const [c, type] of cols) if (!hasCol(table, c)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${type}`); };
   ensure('businesses', [['user_id', 'INTEGER'], ['state', 'TEXT'], ['city', 'TEXT'], ['replied_at', 'TEXT'], ['reply_subject', 'TEXT']]);
   ensure('messages', [['user_id', 'INTEGER'], ['track_token', 'TEXT'], ['delivered_at', 'TEXT'], ['opened_at', 'TEXT'],
-    ['open_count', 'INTEGER DEFAULT 0'], ['clicked_at', 'TEXT'], ['click_count', 'INTEGER DEFAULT 0'], ['delivery_status', 'TEXT']]);
+    ['open_count', 'INTEGER DEFAULT 0'], ['clicked_at', 'TEXT'], ['click_count', 'INTEGER DEFAULT 0'], ['delivery_status', 'TEXT'], ['campaign_id', 'INTEGER']]);
   ensure('searches', [['user_id', 'INTEGER']]);
   ensure('users', [['pro_until', 'TEXT'], ['email_verified', 'INTEGER DEFAULT 0'], ['verified_at', 'TEXT'], ['suspended', 'INTEGER DEFAULT 0']]);
   ensure('user_settings', [['booking_url', 'TEXT'], ['imap_host', 'TEXT'], ['imap_port', 'INTEGER DEFAULT 993'], ['imap_user', 'TEXT'],
@@ -709,6 +745,7 @@ module.exports = {
   grantPro, recordPayment, paymentByRef, completePayment,
   getSettings, saveSettings, getSmtpConfig, getImapConfig, emailReady, imapReady, markReplied, quota, FREE_LEADS, FREE_EMAILS,
   startSearch, finishSearch, upsertBusiness, optOut, sentToday, logMessage, stats,
+  createCampaign, getCampaign, listCampaigns, updateCampaign, deleteCampaign,
   trackOpen, trackClick, trackProviderStatus, storageInfo,
   adminOverview, adminUsers, adminPayments, adminUserDetail, suspendUser, setProUntil,
   adminConfig, adminGrowth, logAdmin, adminAudit, exportUsersCsv, exportPaymentsCsv,

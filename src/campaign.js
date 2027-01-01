@@ -31,7 +31,7 @@ async function queue(userId, { step, categories, limit, state, city }) {
     ORDER BY b.rating DESC NULLS LAST, b.id LIMIT ?`, [userId, ...args, ...(categories || []), ...locArgs, limit]);
 }
 
-async function run({ userId, step = 1, limit, categories, state, city, dryRun = true, log = console.log }) {
+async function run({ userId, step = 1, limit, categories, state, city, campaignId = null, dryRun = true, log = console.log }) {
   // Decrypted config for actually sending; templates read the same object for sender name/offer/etc.
   const settings = dryRun ? await getSettings(userId) : await getSmtpConfig(userId);
   const q = await quota(userId);
@@ -70,12 +70,12 @@ async function run({ userId, step = 1, limit, categories, state, city, dryRun = 
       const m = templates.email(b, settings, { step, unsubUrl: url, clickUrl, pixelUrl, aiLine });
       if (dryRun) { log(`\n--- ${b.name}${b.city ? ` (${b.city})` : ''} → ${b.email}\nSubject: ${m.subject}\n\n${m.text}`); continue; }
       const id = await sendEmail(settings, { to: b.email, ...m, unsubUrl: url });
-      await logMessage({ user_id: userId, business_id: b.id, channel: 'email', step, to_address: b.email, status: 'sent', provider_id: id, track_token: t });
+      await logMessage({ user_id: userId, business_id: b.id, channel: 'email', step, to_address: b.email, status: 'sent', provider_id: id, track_token: t, campaign_id: campaignId });
       sent++;
       log(`  Sent: ${b.name} -> ${b.email}`);
     } catch (e) {
       failed++;
-      if (!dryRun) await logMessage({ user_id: userId, business_id: b.id, channel: 'email', step, to_address: b.email, status: 'failed', error: e.message });
+      if (!dryRun) await logMessage({ user_id: userId, business_id: b.id, channel: 'email', step, to_address: b.email, status: 'failed', error: e.message, campaign_id: campaignId });
       log(`  Failed: ${b.name}: ${e.message}`);
       if (/not set up|SMTP|auth|login|credential/i.test(e.message)) { log('Fix your email settings, then run again.'); break; }
       if (/limit|quota|rate|blocked|spam/i.test(e.message)) { log('Your email provider is pushing back — stopping this run.'); break; }

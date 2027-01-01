@@ -301,24 +301,15 @@ export default function Dashboard() {
               <small className="muted">Columns: name, category, state, city, phone, email, website, address</small>
             </div>
 
-            <h3 className="mt" id="send">2 · Send cold emails</h3>
-            <div className="row mb">
-              <select value={sarea} onChange={(e) => setSarea(e.target.value)} title="Which businesses to email">
-                <option value="">All areas</option>
-                {areaOpts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-              <select value={step} onChange={(e) => setStep(e.target.value)}>
-                <option value="1">First email</option><option value="2">Follow-up</option>
-              </select>
-              <input type="number" placeholder="Limit" style={{ width: 90 }} value={slimit} onChange={(e) => setSlimit(e.target.value)} />
-              <label className="row" style={{ gap: 5 }}><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> <span className="err" style={{ fontWeight: 600 }}>Send for real</span></label>
-              <button className="btn btn-primary btn-sm" onClick={send}>Run</button>
-            </div>
-            <small className="muted">Unticked = preview only. Only businesses with an email are contacted. Edit your message under <a href="/settings" style={{ color: 'var(--yellow)' }}>Settings</a>.</small>
-            <h3 className="mt">3 · Check for replies</h3>
+            <h3 className="mt" id="send">2 · Send &amp; follow up</h3>
             <div className="row">
-              <button className="btn btn-ghost btn-sm" onClick={() => (me?.imapReady ? job('replies', {}) : (window.location.href = "/settings"))}><Icon name="reply" /> Check replies now</button>
-              <small className="muted">{me?.imapReady ? 'Scans your inbox and marks leads who replied — follow-ups to them stop automatically.' : 'Add your inbox (IMAP) under Settings to auto-detect replies.'}</small>
+              <a className="btn btn-primary btn-sm" href="/campaigns"><Icon name="send" size={14} /> Go to Campaigns</a>
+              <small className="muted">Sending now lives in <b>Campaigns</b> — create a targeted, trackable campaign and run your email sequence there.</small>
+            </div>
+            <h3 className="mt">3 · Replies</h3>
+            <div className="row">
+              <a className="btn btn-ghost btn-sm" href="/inbox"><Icon name="reply" size={14} /> Open Inbox</a>
+              <small className="muted">Prospects who email back show up in your <b>Inbox</b>, and their follow-ups stop automatically.</small>
             </div>
           </div>
 
