@@ -223,8 +223,11 @@ async function getImapConfig(userId) {
   const s = await getSettings(userId);
   return { ...s, imap_pass: decryptSecret(s.imap_pass) };
 }
-const markReplied = (userId, businessId) =>
-  dbx.run("UPDATE businesses SET status='replied', replied_at=datetime('now') WHERE id=? AND user_id=? AND status!='customer'", [businessId, userId]);
+// Record a reply: capture subject + when it arrived, and promote new/contacted -> replied
+// (manual statuses like interested/customer/not_interested are preserved).
+const markReplied = (userId, businessId, reply = {}) =>
+  dbx.run("UPDATE businesses SET status='replied', replied_at=?, reply_subject=? WHERE id=? AND user_id=? AND status IN ('new','contacted')",
+    [reply.at || new Date().toISOString().replace('T', ' ').slice(0, 19), reply.subject || null, businessId, userId]);
 
 // ---------------- Quotas (free tier) ----------------
 const FREE_LEADS = Number(process.env.FREE_LEADS || 50);
@@ -507,7 +510,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
   place_id TEXT UNIQUE, name TEXT NOT NULL, category TEXT, address TEXT, phone TEXT, whatsapp TEXT,
   website TEXT, email TEXT, rating REAL, state TEXT, city TEXT, status TEXT DEFAULT 'new',
-  opted_out INTEGER DEFAULT 0, unsub_token TEXT, notes TEXT, enriched_at TEXT, replied_at TEXT,
+  opted_out INTEGER DEFAULT 0, unsub_token TEXT, notes TEXT, enriched_at TEXT, replied_at TEXT, reply_subject TEXT,
   created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
@@ -573,7 +576,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   id BIGSERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
   place_id TEXT UNIQUE, name TEXT NOT NULL, category TEXT, address TEXT, phone TEXT, whatsapp TEXT,
   website TEXT, email TEXT, rating REAL, state TEXT, city TEXT, status TEXT DEFAULT 'new',
-  opted_out INTEGER DEFAULT 0, unsub_token TEXT, notes TEXT, enriched_at TIMESTAMPTZ, replied_at TIMESTAMPTZ,
+  opted_out INTEGER DEFAULT 0, unsub_token TEXT, notes TEXT, enriched_at TIMESTAMPTZ, replied_at TIMESTAMPTZ, reply_subject TEXT,
   created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS messages (
   id BIGSERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
@@ -617,7 +620,7 @@ async function ensureColsSqlite() {
   const tableExists = (t) => !!raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
   const hasCol = (t, c) => raw.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c);
   const ensure = (table, cols) => { if (!tableExists(table)) return; for (const [c, type] of cols) if (!hasCol(table, c)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${type}`); };
-  ensure('businesses', [['user_id', 'INTEGER'], ['state', 'TEXT'], ['city', 'TEXT'], ['replied_at', 'TEXT']]);
+  ensure('businesses', [['user_id', 'INTEGER'], ['state', 'TEXT'], ['city', 'TEXT'], ['replied_at', 'TEXT'], ['reply_subject', 'TEXT']]);
   ensure('messages', [['user_id', 'INTEGER'], ['track_token', 'TEXT'], ['delivered_at', 'TEXT'], ['opened_at', 'TEXT'],
     ['open_count', 'INTEGER DEFAULT 0'], ['clicked_at', 'TEXT'], ['click_count', 'INTEGER DEFAULT 0'], ['delivery_status', 'TEXT']]);
   ensure('searches', [['user_id', 'INTEGER']]);

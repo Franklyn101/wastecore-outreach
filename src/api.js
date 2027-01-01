@@ -410,6 +410,15 @@ router.delete('/api/searches/:id', async (req, res) => {
 });
 router.get('/api/health', async (req, res) => res.json(await D.storageInfo()));
 
+// Replies inbox: every lead that has emailed back, newest first, with the last email we sent them.
+router.get('/api/inbox', async (req, res) => {
+  const rows = await dbx.many(`SELECT id, name, email, status, reply_subject, replied_at, city, state, website
+    FROM businesses WHERE user_id = ? AND replied_at IS NOT NULL ORDER BY replied_at DESC LIMIT 200`, req.user.id);
+  const lastSent = `SELECT step, status, sent_at, opened_at, clicked_at FROM messages WHERE business_id = ? AND channel='email' AND status='sent' ORDER BY id DESC LIMIT 1`;
+  for (const r of rows) r.last_sent = await dbx.one(lastSent, r.id);
+  res.json({ rows, imapReady: await D.imapReady(req.user.id), count: rows.length });
+});
+
 // ---------------- Background jobs (DB-backed queue; the worker lives in src/jobs.js) ----------------
 router.post('/api/jobs/:name', async (req, res) => {
   const { name } = req.params, b = req.body || {}, userId = req.user.id;
