@@ -372,6 +372,7 @@ export default function Dashboard() {
           <table className="data">
             <thead><tr><th>Business</th><th>Category</th><th>Contact</th><th>Messages &amp; tracking</th><th>Status</th><th>Notes</th></tr></thead>
             <tbody>
+              {rows.length === 0 && <tr><td colSpan={6} className="tbl-empty">No leads yet — use the “Find businesses” panel above to search a location, or import a CSV.</td></tr>}
               {rows.map((b) => {
                 const findQ = encodeURIComponent(`${b.name} ${b.city || b.state || ''} Nigeria phone number`);
                 return (
@@ -387,7 +388,7 @@ export default function Dashboard() {
                     <td>{(b.messages || []).length ? b.messages.map((m, i) => <div key={i}><MsgBadge m={m} /></div>) : <small>—</small>}</td>
                     <td>{b.opted_out ? <span className="opt">opted out</span> : (
                       <>
-                        <select value={b.status} onChange={(e) => patch(b.id, { status: e.target.value }).then(load)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
+                        <select className={'statusSel st-' + b.status} value={b.status} onChange={(e) => patch(b.id, { status: e.target.value }).then(load)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
                         <br /><a href="#" className="opt" onClick={(e) => { e.preventDefault(); if (confirm(`Opt out ${b.name}?`)) patch(b.id, { opted_out: 1 }).then(load); }}>opt out</a>
                       </>
                     )}</td>
