@@ -34,11 +34,13 @@ async function checkReplies({ userId, days = 30, log = console.log }) {
         const from = msg.envelope?.from?.[0]?.address?.toLowerCase();
         if (!from) continue;
         const lead = byEmail.get(from);
-        if (lead && lead.status !== 'replied' && lead.status !== 'customer') {
-          await D.markReplied(userId, lead.id);
+        // Only first-time detection for leads still new/contacted; keep manual statuses intact.
+        if (lead && (lead.status === 'new' || lead.status === 'contacted')) {
+          const at = msg.envelope?.date ? new Date(msg.envelope.date).toISOString().replace('T', ' ').slice(0, 19) : null;
+          await D.markReplied(userId, lead.id, { subject: msg.envelope?.subject || null, at });
           lead.status = 'replied'; // avoid double-counting within this run
           matched++;
-          log(`Reply from ${from} -> ${lead.name}`);
+          log(`Reply from ${from} -> ${lead.name}${msg.envelope?.subject ? ` ("${msg.envelope.subject}")` : ''}`);
         }
       }
     } finally {

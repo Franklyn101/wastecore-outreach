@@ -8,6 +8,8 @@ import { api } from '../lib/api';
 // `active` highlights the current section; `title`/`actions` fill the page header.
 const NAV = [
   { key: 'dashboard', label: 'Leads', icon: 'leads', href: '/dashboard' },
+  { key: 'campaigns', label: 'Campaigns', icon: 'send', href: '/campaigns' },
+  { key: 'inbox', label: 'Inbox', icon: 'inbox', href: '/inbox' },
   { key: 'analytics', label: 'Analytics', icon: 'analytics', href: '/analytics' },
   { key: 'settings', label: 'Settings', icon: 'settings', href: '/settings' },
 ];

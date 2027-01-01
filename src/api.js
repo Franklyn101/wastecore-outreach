@@ -410,6 +410,53 @@ router.delete('/api/searches/:id', async (req, res) => {
 });
 router.get('/api/health', async (req, res) => res.json(await D.storageInfo()));
 
+// Campaigns
+router.get('/api/campaigns', async (req, res) => res.json(await D.listCampaigns(req.user.id)));
+router.post('/api/campaigns', async (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Give your campaign a name' });
+  res.json(await D.createCampaign(req.user.id, { name, area: req.body?.area, category: req.body?.category }));
+});
+router.patch('/api/campaigns/:id', async (req, res) => {
+  if (!(await D.getCampaign(req.user.id, Number(req.params.id)))) return res.status(404).json({ error: 'Not found' });
+  await D.updateCampaign(req.user.id, Number(req.params.id), req.body || {});
+  res.json({ ok: true });
+});
+router.delete('/api/campaigns/:id', async (req, res) => { await D.deleteCampaign(req.user.id, Number(req.params.id)); res.json({ ok: true }); });
+
+// Onboarding: which activation steps are done (fast — no DNS).
+router.get('/api/onboarding', async (req, res) => {
+  const id = req.user.id;
+  const s = await D.getSettings(id);
+  const [emailReady, leads, sent] = await Promise.all([
+    D.emailReady(id),
+    dbx.one('SELECT COUNT(*) n FROM businesses WHERE user_id = ?', id).then((r) => r.n > 0),
+    dbx.one("SELECT COUNT(*) n FROM messages WHERE user_id = ? AND channel='email' AND status='sent'", id).then((r) => r.n > 0),
+  ]);
+  res.json({ email: emailReady, leads, message: !!(s.offer && String(s.offer).trim()), sent });
+});
+
+// Deliverability: check the sending domain's SPF/DKIM/DMARC/MX + inbox readiness.
+router.get('/api/deliverability', async (req, res) => {
+  const s = await D.getSettings(req.user.id);
+  const [emailReady, imapReady] = [await D.emailReady(req.user.id), await D.imapReady(req.user.id)];
+  const from = s.email_from || s.smtp_user || '';
+  const m = String(from).match(/@([^@>\s]+)/);
+  if (!m) return res.json({ configured: false, emailReady, imapReady });
+  const domain = m[1].toLowerCase();
+  try { res.json({ configured: true, domain, checks: await require('./deliverability').checkDomain(domain), emailReady, imapReady }); }
+  catch (e) { res.json({ configured: true, domain, error: e.message, emailReady, imapReady }); }
+});
+
+// Replies inbox: every lead that has emailed back, newest first, with the last email we sent them.
+router.get('/api/inbox', async (req, res) => {
+  const rows = await dbx.many(`SELECT id, name, email, status, reply_subject, replied_at, city, state, website
+    FROM businesses WHERE user_id = ? AND replied_at IS NOT NULL ORDER BY replied_at DESC LIMIT 200`, req.user.id);
+  const lastSent = `SELECT step, status, sent_at, opened_at, clicked_at FROM messages WHERE business_id = ? AND channel='email' AND status='sent' ORDER BY id DESC LIMIT 1`;
+  for (const r of rows) r.last_sent = await dbx.one(lastSent, r.id);
+  res.json({ rows, imapReady: await D.imapReady(req.user.id), count: rows.length });
+});
+
 // ---------------- Background jobs (DB-backed queue; the worker lives in src/jobs.js) ----------------
 router.post('/api/jobs/:name', async (req, res) => {
   const { name } = req.params, b = req.body || {}, userId = req.user.id;
