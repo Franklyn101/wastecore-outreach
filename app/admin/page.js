@@ -62,11 +62,11 @@ export default function AdminPage() {
   const doProUntil = (u, date) => act(async () => { await api(`/api/admin/users/${u.id}/pro-until`, { method: 'POST', body: JSON.stringify({ date }) }); refreshUser(u.id); });
   const doResend = (u) => act(async () => { const d = await api(`/api/admin/users/${u.id}/resend-verify`, { method: 'POST', body: '{}' }); toast.success(d.already ? 'Already verified.' : 'Verification email sent.'); });
   const doReset = (u) => act(async () => {
-    const pw = prompt(`New password for ${u.email} (min 8 chars):`); if (!pw) return;
+    const pw = await toast.prompt({ message: `New password for ${u.email} (min 8 chars):`, placeholder: 'New password', confirmLabel: 'Set password' }); if (!pw) return;
     await api(`/api/admin/users/${u.id}/password`, { method: 'POST', body: JSON.stringify({ password: pw }) }); toast.success('Password updated.');
   });
   const doDelete = (u) => act(async () => {
-    if (!confirm(`Delete ${u.email} and ALL their data? This cannot be undone.`)) return;
+    if (!(await toast.confirm({ message: `Delete ${u.email} and ALL their data? This cannot be undone.`, confirmLabel: 'Delete user', danger: true }))) return;
     await api(`/api/admin/users/${u.id}`, { method: 'DELETE' }); setSel(null); loadAll();
   });
 

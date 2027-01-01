@@ -65,8 +65,8 @@ export default function SettingsPage() {
     catch (err) { setTestMsg({ text: err.message, cls: 'err' }); }
   }
   async function delAccount() {
-    if (!confirm('Delete your account and all your leads and data permanently? This cannot be undone.')) return;
-    if (!confirm('Last chance — really delete everything?')) return;
+    if (!(await toast.confirm({ message: 'Delete your account and all your leads and data permanently? This cannot be undone.', confirmLabel: 'Delete account', danger: true }))) return;
+    if (!(await toast.confirm({ message: 'Last chance — really delete everything?', confirmLabel: 'Yes, delete everything', danger: true }))) return;
     try { await api('/api/me', { method: 'DELETE' }); toast.success('Your account has been deleted.'); window.location.href = '/signup'; }
     catch (e) { toast.error('Could not delete: ' + e.message); }
   }
